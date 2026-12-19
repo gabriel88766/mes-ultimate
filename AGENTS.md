@@ -2,8 +2,8 @@
 
 You are allowed to read, create, rename, delete and move any file and directory, except those under /roms, /docs-human and the files AGENTS.md INSTALL.md README.md USAGE.md.
 You will modify the files local/INSTALL.md and local/USAGE.md as a draft to humans working with you currently, humans will write INSTALL.md and USAGE.md from those files and remove already incorporated changes.
-You must not commit files under roms/ and local/.
-You may structure src/, include/, tests/ local/ and docs/ the way you want to.
+You must not commit files under roms/ and local/ tmp/.
+You may structure src/, include/, tests/ local/ and docs/ tmp/ the way you want to.
 Files under /docs are maintained by both humans and AI agents. Do not overwrite existing documentation without inspecting its contents and preserving relevant information.
 You are allowed to copy functional tests in the repo, but stay aware this repository will be open, but will be not GPL/LGPL. (TBD: probably MIT or some other open license).
 From above instruction, you are allowed to include GPL and LGPL binaries (like Klaus2m5 i6502_65C02_functional_tests), but this will require to include all "git clone" and "curl" commands in the tests/README.md file, so the user can copy the files and use by itself. Those files may be under some sub-directory of tests/. 
