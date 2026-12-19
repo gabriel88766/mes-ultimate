@@ -1,0 +1,249 @@
+#include <QApplication>
+#include <QFocusEvent>
+#include <QImage>
+#include <QKeyEvent>
+#include <QPainter>
+#include <QTimerEvent>
+#include <QWidget>
+#include <QElapsedTimer>
+
+#include <cstdio>
+#include <cstring>
+
+#include "cartridge.hpp"
+#include "cpu6502.hpp"
+#include "masterclock.hpp"
+#include "nes_bus.hpp"
+#include "nes_controller.hpp"
+#include "oam_dma.hpp"
+#include "ppu_nes.hpp"
+
+static const uint32_t NES_PALETTE[64] = {
+    0x7C7C7C, 0x0000FC, 0x0000BC, 0x4428BC, 0x940084, 0xA80020, 0xA81000, 0x881400,
+    0x503000, 0x007800, 0x006800, 0x005800, 0x004058, 0x000000, 0x000000, 0x000000,
+    0xBCBCBC, 0x0078F8, 0x0058F8, 0x6844FC, 0xD800CC, 0xE40058, 0xF83800, 0xE45C10,
+    0xAC7C00, 0x00B800, 0x00A800, 0x00A844, 0x008888, 0x000000, 0x000000, 0x000000,
+    0xF8F8F8, 0x3CBCFC, 0x6888FC, 0x9878F8, 0xF878F8, 0xF85898, 0xF87858, 0xFCA044,
+    0xF8B800, 0xB8F818, 0x58D854, 0x58F898, 0x00E8D8, 0x787878, 0x000000, 0x000000,
+    0xFCFCFC, 0xA4E4FC, 0xB8B8F8, 0xD8B8F8, 0xF8B8F8, 0xF8A4C0, 0xF0D0B0, 0xFCE0A8,
+    0xF8D878, 0xD8F878, 0xB8F8B8, 0xB8F8D8, 0x00FCFC, 0xF8D8F8, 0x000000, 0x000000
+};
+
+class MainWindow : public QWidget {
+public:
+    MainWindow(Cartridge *newCartridge);
+    ~MainWindow();
+
+protected:
+    void paintEvent(QPaintEvent *event);
+    void keyPressEvent(QKeyEvent *event);
+    void keyReleaseEvent(QKeyEvent *event);
+    void focusOutEvent(QFocusEvent *event);
+    void timerEvent(QTimerEvent *event);
+
+private:
+    Cartridge *cartridge;
+    NesBus bus;
+    Cpu6502 cpu;
+    PpuNes ppu;
+    OamDma dma;
+    MasterClock clock;
+    QImage image;
+    QElapsedTimer elapsed;
+    int timerId;
+    uint8_t buttons;
+
+    void setup();
+    void captureFrame();
+    void setKey(int key, bool pressed);
+    void releaseAllKeys();
+};
+
+MainWindow::MainWindow(Cartridge *newCartridge) {
+    cartridge = newCartridge;
+    timerId = 0;
+    buttons = 0;
+    image = QImage(256, 240, QImage::Format_RGB888);
+    image.fill(qRgb(0, 0, 0));
+    setFocusPolicy(Qt::StrongFocus);
+    setWindowTitle(QString::fromLocal8Bit("MES Ultimate"));
+    resize(768, 720);
+
+    setup();
+}
+
+MainWindow::~MainWindow() {
+    if (timerId != 0) {
+        killTimer(timerId);
+    }
+}
+
+void MainWindow::setup() {
+    cpu.setBus(&bus);
+    ppu.setDivider(4);
+    cpu.setDivider(12);
+    dma.setDivider(12);
+    bus.setPpu(&ppu);
+    bus.setOamDma(&dma);
+    bus.setCartridgeBus(cartridge);
+    dma.setBus(&bus);
+    dma.setCpu(&cpu);
+    dma.setPpu(&ppu);
+    ppu.setPpuBus(cartridge->getPpuBus());
+    ppu.setMirroring(cartridge->getMirroring());
+    clock.addHardware(&cpu);
+    clock.addHardware(&ppu);
+    clock.addHardware(&dma);
+    ppu.setNmiCallback([](void *ctx, bool asserted) {
+        static_cast<Cpu6502 *>(ctx)->setNmi(asserted);
+    }, &cpu);
+    bus.setControllerButtons(0, 0);
+    bus.setControllerButtons(1, 0);
+    cpu.reset();
+    elapsed.start();
+    timerId = startTimer(4);
+}
+
+void MainWindow::captureFrame() {
+    for (int y = 0; y < 240; y++) {
+        uchar *line = image.scanLine(y);
+        for (int x = 0; x < 256; x++) {
+            uint8_t colorIndex = (uint8_t)(ppu.getPixelColor(x, y) & 0x3F);
+            uint32_t rgb = NES_PALETTE[colorIndex];
+            line[x * 3 + 0] = (uchar)((rgb >> 16) & 0xFF);
+            line[x * 3 + 1] = (uchar)((rgb >> 8) & 0xFF);
+            line[x * 3 + 2] = (uchar)(rgb & 0xFF);
+        }
+    }
+}
+
+static uint8_t keyToButton(int key) {
+    switch (key) {
+    case Qt::Key_Z:
+        return CONTROLLER_A;
+    case Qt::Key_X:
+        return CONTROLLER_B;
+    case Qt::Key_Shift:
+        return CONTROLLER_SELECT;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        return CONTROLLER_START;
+    case Qt::Key_Up:
+        return CONTROLLER_UP;
+    case Qt::Key_Down:
+        return CONTROLLER_DOWN;
+    case Qt::Key_Left:
+        return CONTROLLER_LEFT;
+    case Qt::Key_Right:
+        return CONTROLLER_RIGHT;
+    default:
+        return 0;
+    }
+}
+
+void MainWindow::setKey(int key, bool pressed) {
+    uint8_t bit = keyToButton(key);
+    if (bit == 0) {
+        return;
+    }
+    if (pressed) {
+        buttons = (uint8_t)(buttons | bit);
+    } else {
+        buttons = (uint8_t)(buttons & (uint8_t)~bit);
+    }
+    bus.setControllerButtons(0, buttons);
+}
+
+void MainWindow::releaseAllKeys() {
+    buttons = 0;
+    bus.setControllerButtons(0, 0);
+}
+
+void MainWindow::paintEvent(QPaintEvent *event) {
+    (void)event;
+    QPainter painter(this);
+    painter.fillRect(rect(), Qt::black);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    int width = this->width();
+    int height = this->height();
+    int scaleX = width / 256;
+    int scaleY = height / 240;
+    int scale = scaleX < scaleY ? scaleX : scaleY;
+    if (scale < 1) {
+        scale = 1;
+    }
+    int drawWidth = 256 * scale;
+    int drawHeight = 240 * scale;
+    QRect target((width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
+    painter.drawImage(target, image);
+}
+
+void MainWindow::keyPressEvent(QKeyEvent *event) {
+    if (event->key() == Qt::Key_Escape) {
+        close();
+        return;
+    }
+    if (!event->isAutoRepeat()) {
+        setKey(event->key(), true);
+    }
+}
+
+void MainWindow::keyReleaseEvent(QKeyEvent *event) {
+    if (!event->isAutoRepeat()) {
+        setKey(event->key(), false);
+    }
+}
+
+void MainWindow::focusOutEvent(QFocusEvent *event) {
+    (void)event;
+    releaseAllKeys();
+}
+
+void MainWindow::timerEvent(QTimerEvent *event) {
+    if (event->timerId() != timerId) {
+        QWidget::timerEvent(event);
+        return;
+    }
+    qint64 nanoseconds = elapsed.nsecsElapsed();
+    elapsed.restart();
+    if (nanoseconds <= 0) {
+        return;
+    }
+    // One NTSC master clock is about 21.477272 MHz; each loop iteration below
+    // advances one complete master clock cycle (leading + falling edge).
+    qint64 masterCycles = (nanoseconds * 21477272LL) / 1000000000LL;
+    const qint64 maxCatchUp = 357368LL * 3;
+    if (masterCycles > maxCatchUp) {
+        masterCycles = maxCatchUp;
+    }
+    bool frameUpdated = false;
+    for (qint64 i = 0; i < masterCycles; i++) {
+        clock.clock();
+        clock.clock();
+        if (ppu.isFrameReady()) {
+            ppu.clearFrameReady();
+            captureFrame();
+            frameUpdated = true;
+        }
+    }
+    if (frameUpdated) {
+        update();
+    }
+}
+
+int main(int argc, char *argv[]) {
+    QApplication app(argc, argv);
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s <rom.nes>\n", argv[0]);
+        return 1;
+    }
+    Cartridge cartridge;
+    if (!cartridge.loadFile(argv[1])) {
+        fprintf(stderr, "Error loading ROM '%s': %s\n", argv[1], cartridge.getError());
+        return 2;
+    }
+    MainWindow window(&cartridge);
+    window.setWindowTitle(QString("MES Ultimate - %1").arg(QString::fromLocal8Bit(argv[1])));
+    window.show();
+    return app.exec();
+}

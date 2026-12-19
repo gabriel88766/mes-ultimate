@@ -11,6 +11,13 @@ ctest --test-dir build --output-on-failure
 `test_cpu6502` contains unit tests for instruction behaviour, flags, bus
 transactions and interrupt timing. `test_ppu` contains unit tests for PPU
 registers, rendering, sprite behaviour, NES bus mapping and OAM DMA timing.
+`test_task3` covers the mapper-0 iNES cartridge loader, CHR/PRG memory and
+standard controller reads. The Qt6 frontend can be smoke-tested with:
+
+```sh
+./build/mes_ultimate <rom.nes>
+```
+
 
 ## Klaus 6502 functional tests
 

@@ -68,8 +68,8 @@ framebuffer and lookup helpers are kept for logic tests.
 
 - `NesBus` maps 2 KiB internal RAM with mirrors at `$0800-$1FFF`, PPU
   registers with 8-byte mirrors at `$2000-$3FFF`, `$4014` write for OAM DMA,
-  and an optional cartridge bus for `$4020-$FFFF`. Unmapped reads safely
-  return 0 instead of crashing.
+  `$4016`/`$4017` standard controller ports, and an optional cartridge bus
+  for `$4020-$FFFF`. Unmapped reads safely return 0 instead of crashing.
 - Writing a page number to `$4014` asserts CPU RDY low through
   `Cpu6502::setRdy(false)`. The transfer starts on the following CPU cycle,
   performs one or two idle cycles (513 total cycles on an even start cycle,

@@ -5,6 +5,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+
 add_library(mes_core
     src/hardware.cpp
     src/masterclock.cpp
@@ -12,8 +14,13 @@ add_library(mes_core
     src/ppu_nes.cpp
     src/oam_dma.cpp
     src/nes_bus.cpp
+    src/nes_controller.cpp
+    src/cartridge.cpp
 )
 target_include_directories(mes_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+add_executable(mes_ultimate src/main.cpp)
+target_link_libraries(mes_ultimate PRIVATE mes_core Qt6::Widgets)
 
 option(MES_BUILD_TESTS "Build test programs" ON)
 if(MES_BUILD_TESTS)
@@ -26,6 +33,10 @@ if(MES_BUILD_TESTS)
     add_executable(test_ppu tests/test_ppu.cpp)
     target_link_libraries(test_ppu PRIVATE mes_core)
     add_test(NAME ppu_unit COMMAND test_ppu)
+
+    add_executable(test_task3 tests/test_task3.cpp)
+    target_link_libraries(test_task3 PRIVATE mes_core)
+    add_test(NAME cartridge_controller COMMAND test_task3)
 
     add_executable(klaus_runner tests/klaus_runner.cpp)
     target_link_libraries(klaus_runner PRIVATE mes_core)
