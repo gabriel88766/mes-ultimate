@@ -101,7 +101,7 @@ void MainWindow::setup() {
     bus.setControllerButtons(1, 0);
     cpu.reset();
     elapsed.start();
-    timerId = startTimer(4);
+    timerId = startTimer(1, Qt::PreciseTimer);
 }
 
 void MainWindow::captureFrame() {
