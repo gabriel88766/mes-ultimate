@@ -1,0 +1,95 @@
+# NES PPU, CPU bus and OAM DMA
+
+The NTSC NES PPU logic is implemented in `include/ppu_nes.hpp` and
+`src/ppu_nes.cpp`. The CPU memory map and OAM DMA controller live in
+`include/nes_bus.hpp`, `src/nes_bus.cpp`, `include/oam_dma.hpp` and
+`src/oam_dma.cpp`. No display backend is included; a rendered 256x240
+framebuffer and lookup helpers are kept for logic tests.
+
+## Clocking and frame timing
+
+- `PpuNes` is a `Hardware` component: use divider 4 on the NTSC master clock
+  (three PPU dots per CPU cycle) and call `tick()` or clock it through
+  `MasterClock`.
+- Frames contain 262 scanlines of 341 dots. Reset starts at scanline 0, dot 0.
+- VBlank is set at scanline 241, dot 1 and cleared, together with the sprite
+  0 hit and overflow flags, at scanline 261, dot 1.
+- On odd frames, when rendering is enabled at pre-render dot 339, dot 340 is
+  skipped and the frame is one tick shorter. The even/odd flag toggles every
+  frame regardless of rendering state.
+- Register writes to `$2000`, `$2001`, `$2005` and `$2006` are ignored while
+  the PPU reset warmup is active. Warmup ends at pre-render dot 1. `$2002`,
+  `$2003`, `$2004` and `$2007` work immediately.
+
+## Registers and PPU memory
+
+- `$2000` PPUCTRL, `$2001` PPUMASK, `$2002` PPUSTATUS, `$2003` OAMADDR,
+  `$2004` OAMDATA, `$2005` PPUSCROLL, `$2006` PPUADDR and `$2007` PPUDATA
+  implement the documented NES behaviour, including the shared `w` latch
+  and loopy `v`/`t`/`fineX` scroll registers.
+- `$2007` uses the one-byte read buffer, returns palette RAM immediately
+  with open-bus upper bits, loads the underlying nametable byte into the
+  buffer on palette reads, and handles greyscale masking. Palette mirrors
+  `$3F10/$3F14/$3F18/$3F1C` map to `$3F00/$3F04/$3F08/$3F0C`.
+- `PpuBus` provides the pattern/CHR bus (`$0000-$1FFF`). If no bus is set,
+  the PPU falls back to internal 8 KiB CHR RAM. The PPU owns 4 KiB of
+  nametable RAM mapped by `PpuMirroring` (horizontal, vertical, single-screen
+  lower/upper and four-screen) plus 32 bytes of palette RAM.
+- Reads from write-only registers return the shared PPU open-bus latch.
+  All PPU register reads and writes update that latch.
+- NMI is the logical AND of the VBlank flag and PPUCTRL bit 7. A callback
+  registered with `setNmiCallback()` receives line transitions. The
+  `$2002` VBlank read race is handled: reading at pre-render startup
+  suppresses the VBlank set, while reading just after VBlank clears the flag
+  and deasserts the line.
+
+## Rendering pipeline
+
+- Background tile fetches run on dots 1-256 and 321-336 of visible lines
+  and the pre-render line, using 8-dot windows for nametable, attribute,
+  pattern low and pattern high bytes. Pattern/attribute data is loaded into
+  16-bit shift registers on the 8th dot; coarse X increments there and at
+  dots 328 and 336.
+- Y increments at dot 256, horizontal bits copy from `t` to `v` at dot 257,
+  and vertical bits copy during pre-render dots 280-304.
+- Sprite evaluation runs on visible lines if either background or sprites
+  are enabled: secondary OAM clear on dots 1-64, evaluation on dots 65-256,
+  sprite fetches on dots 257-320, and OAMADDR clears to 0 during sprite
+  fetches. The sprite overflow diagonal bug and sprite evaluation starting
+  at OAMADDR (including treating the starting sprite as sprite 0) are
+  implemented.
+- The framebuffer applies background/sprite priority, sprite priority
+  ordering, horizontal/vertical flips, 8x8 and 8x16 sprites, left-column
+  clipping, greyscale output, and sprite 0 hit detection (including x=255
+  and clipping exclusions). The first sprite 0 hit is raised with the
+  documented one-dot pipeline delay.
+
+## NES CPU bus and OAM DMA
+
+- `NesBus` maps 2 KiB internal RAM with mirrors at `$0800-$1FFF`, PPU
+  registers with 8-byte mirrors at `$2000-$3FFF`, `$4014` write for OAM DMA,
+  and an optional cartridge bus for `$4020-$FFFF`. Unmapped reads safely
+  return 0 instead of crashing.
+- Writing a page number to `$4014` asserts CPU RDY low through
+  `Cpu6502::setRdy(false)`. The transfer starts on the following CPU cycle,
+  performs one or two idle cycles (513 total cycles on an even start cycle,
+  514 on an odd start cycle), then 256 alternating read/write pairs writing
+  to PPU OAMDATA (`$2004`), and releases the CPU afterwards.
+- `Cpu6502` supports RDY stalling on read cycles while allowing write cycles
+  to complete, and exposes `getCycleCount()` for DMA parity and bus timing.
+
+## Validation
+
+`tests/test_ppu.cpp` covers power-up warmup, status/NMI timing and races,
+scroll registers, PPU memory mirrors, PPUDATA buffers/palette reads, OAM
+access rules, background and fine-X scrolling, odd-frame skipping, sprite
+rendering/priority/flips/clipping/8x16, sprite 0 hit, sprite overflow,
+nonzero OAMADDR evaluation, NES bus mapping, and OAM DMA timing/transfers
+for both start parities and NMI integration with the CPU.
+
+## References
+
+- NESdev Wiki: PPU programmer reference, PPU rendering, PPU scrolling,
+  PPU sprite evaluation, PPU sprite priority, PPU OAM, PPU frame timing,
+  PPU power up state, NMI, CPU memory map, Cycle reference chart
+- Task 2 source documents under `tmp/task2/`

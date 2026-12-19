@@ -9,7 +9,8 @@ ctest --test-dir build --output-on-failure
 ```
 
 `test_cpu6502` contains unit tests for instruction behaviour, flags, bus
-transactions and interrupt timing.
+transactions and interrupt timing. `test_ppu` contains unit tests for PPU
+registers, rendering, sprite behaviour, NES bus mapping and OAM DMA timing.
 
 ## Klaus 6502 functional tests
 

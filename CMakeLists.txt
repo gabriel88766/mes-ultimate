@@ -9,6 +9,9 @@ add_library(mes_core
     src/hardware.cpp
     src/masterclock.cpp
     src/cpu6502.cpp
+    src/ppu_nes.cpp
+    src/oam_dma.cpp
+    src/nes_bus.cpp
 )
 target_include_directories(mes_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
@@ -19,6 +22,10 @@ if(MES_BUILD_TESTS)
     add_executable(test_cpu6502 tests/test_cpu.cpp)
     target_link_libraries(test_cpu6502 PRIVATE mes_core)
     add_test(NAME cpu6502_unit COMMAND test_cpu6502)
+
+    add_executable(test_ppu tests/test_ppu.cpp)
+    target_link_libraries(test_ppu PRIVATE mes_core)
+    add_test(NAME ppu_unit COMMAND test_ppu)
 
     add_executable(klaus_runner tests/klaus_runner.cpp)
     target_link_libraries(klaus_runner PRIVATE mes_core)

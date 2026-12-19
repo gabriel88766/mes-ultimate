@@ -1,0 +1,23 @@
+#pragma once
+
+#include <cstdint>
+#include "bus.hpp"
+#include "ppu_nes.hpp"
+#include "oam_dma.hpp"
+
+class NesBus : public Bus {
+public:
+    NesBus();
+    void setPpu(PpuNes *newPpu);
+    void setOamDma(OamDma *newDma);
+    void setCartridgeBus(Bus *newCartridge);
+    uint8_t read(uint16_t address);
+    void write(uint16_t address, uint8_t value);
+    uint8_t *getRam();
+
+private:
+    uint8_t ram[2048];
+    PpuNes *ppu;
+    OamDma *dma;
+    Bus *cartridge;
+};

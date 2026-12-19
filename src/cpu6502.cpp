@@ -48,6 +48,8 @@ Cpu6502::Cpu6502() {
     s = 0;
     p = FLAG_U | FLAG_I;
     pc = 0;
+    cycleCount = 0;
+    rdyLine = true;
     decimalEnabled = true;
     irqLine = false;
     nmiLine = false;
@@ -90,8 +92,39 @@ void Cpu6502::setIrq(bool asserted) {
     irqLine = asserted;
 }
 
+void Cpu6502::setRdy(bool ready) {
+    rdyLine = ready;
+}
+
 void Cpu6502::setDecimalEnabled(bool enabled) {
     decimalEnabled = enabled;
+}
+
+uint64_t Cpu6502::getCycleCount() const {
+    return cycleCount;
+}
+
+bool Cpu6502::nextOpIsWrite() const {
+    if (head >= tail) {
+        return false;
+    }
+    CpuCycleOp op = static_cast<CpuCycleOp>(ops[head]);
+    switch (op) {
+        case COP_WRITE_STORE:
+        case COP_RMW_WRITE_OLD:
+        case COP_RMW_WRITE_NEW:
+        case COP_JSR_PUSH_HI:
+        case COP_JSR_PUSH_LO:
+        case COP_PUSH_A:
+        case COP_PUSH_PHP:
+        case COP_PUSH_PCH:
+        case COP_PUSH_PCL:
+        case COP_PUSH_P_BRK:
+        case COP_PUSH_P_HW:
+            return true;
+        default:
+            return false;
+    }
 }
 
 bool Cpu6502::isJammed() const {
@@ -136,6 +169,7 @@ void Cpu6502::leadingEdge() {
 }
 
 void Cpu6502::fallingEdge() {
+    cycleCount++;
     if (jammed) {
         return;
     }
@@ -143,6 +177,10 @@ void Cpu6502::fallingEdge() {
         head = 0;
         tail = 0;
         pushOp(COP_FETCH);
+    }
+    if (!rdyLine && !nextOpIsWrite()) {
+        sampleInputs();
+        return;
     }
     CpuCycleOp op = static_cast<CpuCycleOp>(ops[head++]);
     suppressPollThisCycle = false;

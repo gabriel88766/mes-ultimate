@@ -62,7 +62,9 @@ public:
     void reset();
     void setNmi(bool asserted);
     void setIrq(bool asserted);
+    void setRdy(bool ready);
     void setDecimalEnabled(bool enabled);
+    uint64_t getCycleCount() const;
     bool isJammed() const;
     bool isAtInstructionBoundary() const;
     uint8_t getA() const;
@@ -88,6 +90,8 @@ private:
     uint8_t s;
     uint8_t p;
     uint16_t pc;
+    uint64_t cycleCount;
+    bool rdyLine;
     bool decimalEnabled;
     bool irqLine;
     bool nmiLine;
@@ -138,6 +142,7 @@ private:
     uint8_t rorValue(uint8_t value);
     uint8_t rmwCompute(uint8_t oldValue);
     uint8_t storeValue();
+    bool nextOpIsWrite() const;
     void sampleInputs();
     void pollInterrupts();
     void startInterruptSequence();
