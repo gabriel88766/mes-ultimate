@@ -25,6 +25,27 @@ Supported mapper-0 behaviour:
 
 Writes to PRG-ROM and CHR-ROM are ignored; PRG-RAM and CHR-RAM are writable.
 
+### Bank-switch architecture
+
+`Cartridge` does not copy banks when mapping memory. It keeps two pointer
+tables:
+
+- five 8 KiB PRG windows covering `$6000-$FFFF` (PRG-RAM at `$6000-$7FFF`
+  plus the four 8 KiB PRG-ROM windows), each with a read pointer and an
+  optional write pointer (null for ROM);
+- eight 1 KiB CHR windows covering PPU `$0000-$1FFF`, also with read and
+  optional write pointers (null for CHR-ROM).
+
+`read()`, `write()`, `readChr()` and `writeChr()` are constant-time table
+lookups and a byte access; they do not branch on the mapper. Mapping a bank
+for a future mapper only replaces one or more pointers in these tables.
+PRG-RAM and CHR-RAM are vectors so their sizes can be expanded when a future
+mapper needs larger banked RAM, and the same PRG window mechanism can map
+either ROM or RAM. This matches the bank granularities needed by MMC3
+(8 KiB PRG, 1 KiB CHR, 8 KiB PRG-RAM) and MMC5 (8 KiB PRG windows for its
+32/16/8 KiB modes, 1 KiB CHR windows for its 8/4/2/1 KiB modes, and banked
+PRG-RAM), so multi-bank switches during a frame remain pointer updates.
+
 ## Standard controllers
 
 `NesController` implements the NES-001 4021 shift-register behaviour used by
@@ -66,6 +87,6 @@ is:
 
 ## Timing note
 
-OAM DMA currently selects 513 versus 514 cycles from CPU parity. In the NES
-the extra idle cycle is tied to the APU get/put cycle; that integration is
-deferred to task 4.
+OAM DMA selects 513 versus 514 cycles from CPU cycle parity via
+`(cpu->getCycleCount() & 1) != 0`. This is the intended timing model for now;
+no APU get/put-cycle integration is required.

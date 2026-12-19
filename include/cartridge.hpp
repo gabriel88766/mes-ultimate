@@ -41,10 +41,25 @@ public:
     void writeChr(uint16_t address, uint8_t value);
 
 private:
+    enum {
+        PRG_BASE = 0x6000,
+        PRG_WINDOW_SIZE = 0x2000,
+        PRG_WINDOW_COUNT = 5,
+        CHR_WINDOW_SIZE = 0x0400,
+        CHR_WINDOW_COUNT = 8
+    };
+
+    struct BankWindow {
+        const uint8_t *readPtr;
+        uint8_t *writePtr;
+    };
+
     std::vector<uint8_t> prgRom;
     std::vector<uint8_t> chrRom;
-    uint8_t prgRam[8192];
-    uint8_t chrRam[8192];
+    std::vector<uint8_t> prgRam;
+    std::vector<uint8_t> chrRam;
+    BankWindow prgWindows[PRG_WINDOW_COUNT];
+    BankWindow chrWindows[CHR_WINDOW_COUNT];
     CartridgePpuPort ppuPort;
     bool loaded;
     bool chrRamEnabled;
@@ -54,5 +69,9 @@ private:
     std::string error;
 
     void clearState();
+    void clearBanks();
     bool parseHeader(const uint8_t *data, size_t size);
+    void setPrgWindow(int window, const uint8_t *readPtr, uint8_t *writePtr);
+    void setChrWindow(int window, const uint8_t *readPtr, uint8_t *writePtr);
+    void mapNromBanks();
 };

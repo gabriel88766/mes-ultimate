@@ -86,9 +86,17 @@ static void testNrom256MirroringAndChrRam() {
     check(cart.getMirroring() == PPU_MIRROR_HORIZONTAL, "flags6 bit0 1 horizontal arrangement");
     check(cart.hasChrRam(), "CHR RAM when chrUnits 0");
     checkEq(cart.read(0x8000), 0x30, "NROM-256 $8000 first PRG bank");
+    checkEq(cart.read(0x9FFF), (0x30 + 0x1FFF) & 0xFF, "NROM-256 $9FFF first 8K window");
+    checkEq(cart.read(0xA000), (0x30 + 0x2000) & 0xFF, "NROM-256 $A000 second 8K window");
     checkEq(cart.read(0xBFFF), (0x30 + 0x3FFF) & 0xFF, "NROM-256 $BFFF first bank");
     checkEq(cart.read(0xC000), (0x30 + 0x4000) & 0xFF, "NROM-256 $C000 second PRG bank");
+    checkEq(cart.read(0xDFFF), (0x30 + 0x5FFF) & 0xFF, "NROM-256 $DFFF third 8K window");
+    checkEq(cart.read(0xE000), (0x30 + 0x6000) & 0xFF, "NROM-256 $E000 fourth 8K window");
     checkEq(cart.read(0xFFFF), (0x30 + 0x7FFF) & 0xFF, "NROM-256 $FFFF end");
+    cart.writeChr(0x03FF, 0xD1);
+    cart.writeChr(0x0400, 0xD2);
+    checkEq(cart.readChr(0x03FF), 0xD1, "CHR RAM first 1K window end");
+    checkEq(cart.readChr(0x0400), 0xD2, "CHR RAM second 1K window start");
     cart.writeChr(0x1234, 0xE1);
     checkEq(cart.readChr(0x1234), 0xE1, "CHR RAM write/read");
     checkEq(cart.readChr(0x3234), 0xE1, "CHR RAM mirrored to 8K");
