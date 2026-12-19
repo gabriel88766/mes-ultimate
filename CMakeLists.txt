@@ -1,0 +1,32 @@
+cmake_minimum_required(VERSION 3.16)
+project(mes_ultimate LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(mes_core
+    src/hardware.cpp
+    src/masterclock.cpp
+    src/cpu6502.cpp
+)
+target_include_directories(mes_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+option(MES_BUILD_TESTS "Build test programs" ON)
+if(MES_BUILD_TESTS)
+    enable_testing()
+
+    add_executable(test_cpu6502 tests/test_cpu.cpp)
+    target_link_libraries(test_cpu6502 PRIVATE mes_core)
+    add_test(NAME cpu6502_unit COMMAND test_cpu6502)
+
+    add_executable(klaus_runner tests/klaus_runner.cpp)
+    target_link_libraries(klaus_runner PRIVATE mes_core)
+
+    set(KLAUS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/klaus/bin_files")
+    if(EXISTS "${KLAUS_DIR}/6502_functional_test.bin")
+        add_test(NAME klaus_functional
+            COMMAND klaus_runner "${KLAUS_DIR}/6502_functional_test.bin"
+                    0 1024 13417 500000000)
+    endif()
+endif()

@@ -1,0 +1,43 @@
+# Tests
+
+## Build and run
+
+```sh
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+`test_cpu6502` contains unit tests for instruction behaviour, flags, bus
+transactions and interrupt timing.
+
+## Klaus 6502 functional tests
+
+The repository can additionally run the GPL-licensed 6502 functional test
+written by Klaus Dormann. The prebuilt binary is not committed to this
+repository. Fetch it into the ignored `tests/klaus` directory:
+
+```sh
+git clone --depth 1 https://github.com/Klaus2m5/6502_65C02_functional_tests.git tests/klaus
+```
+
+Alternatively download only the test image:
+
+```sh
+mkdir -p tests/klaus/bin_files
+curl -L -o tests/klaus/bin_files/6502_functional_test.bin \
+  https://raw.githubusercontent.com/Klaus2m5/6502_65C02_functional_tests/master/bin_files/6502_functional_test.bin
+```
+
+After cloning/downloading, reconfigure CMake. `ctest` will then include
+`klaus_functional`. It loads the image at `$0000`, starts at `$0400` and
+expects the success trap at `$3469`.
+
+The same runner can be used manually for other images:
+
+```sh
+./build/klaus_runner tests/klaus/bin_files/6502_functional_test.bin 0 0x400 0x3469
+```
+
+Klaus's tests are GPLv3; keep downloaded binaries and sources under the
+ignored `tests/klaus` directory and do not commit them.
