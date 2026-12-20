@@ -138,17 +138,29 @@ The Qt6 frontend (`src/main.cpp`) sends samples to `QAudioSink` in push mode
 using an Int16 output format (48 kHz mono when supported, otherwise a
 supported preferred device rate or stereo fallback), with a 20 ms device
 buffer and a 20 ms backlog cap. The 1 ms precise timer drains the APU ring
-buffer and writes only the free space reported by `bytesFree()`. Excess
-samples beyond 20 ms are dropped to bound latency, keeping steady-state
-ear-to-output latency around the audio device buffer plus hardware latency
-(well under 50 ms in normal operation). If no audio output device or
-supported format is available, emulation continues silently with a message
-on stderr.
+buffer and writes only the free space reported by `bytesFree()`. The backlog
+holds mono samples; both the mono and stereo push paths repeatedly write
+complete frames, subtract the number of frames actually accepted by the
+device, and erase those samples from the front of the backlog. Only the free
+frame count derived from `bytesFree()` and the current backlog size is
+written, so a partial `write()` leaves the remainder queued. Excess samples
+beyond 20 ms are dropped from the oldest end of the backlog to bound latency,
+keeping steady-state ear-to-output latency around the audio device buffer
+plus hardware latency (well under 50 ms in normal operation). If no audio
+output device or supported format is available, emulation continues silently
+with a message on stderr.
+
+The frontend timer uses cumulative `QElapsedTimer::nsecsElapsed()` timestamps
+and subtracts the previous timestamp on each tick instead of calling
+`restart()`, so work between the time measurement and timer reset cannot
+accumulate as drift. Elapsed nanoseconds are converted to master clock cycles
+each tick (clamped to three video frames of catch-up work).
 
 Because the emulator is paced by real time and samples are resampled with a
 fractional accumulator, a small mismatch between the audio device clock and
 the emulation clock is absorbed by the backlog rather than producing periodic
-glitches.
+glitches. If the device stops accepting samples and the backlog exceeds its
+cap, the oldest queued samples are discarded so latency stays bounded.
 
 ## DMC DMA and OAM DMA interaction
 

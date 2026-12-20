@@ -235,7 +235,9 @@ The window renders the PPU 256x240 framebuffer using a 64-entry NES RGB
 palette, integer-scaled with nearest-neighbour sampling, and paces emulation
 with the real-time master clock (21.477272 MHz NTSC or 26.601712 MHz PAL).
 The PPU divider is 4 on NTSC and 5 on PAL; the CPU, APU and DMA dividers are
-12 and 16 respectively. The full 256x240 framebuffer is drawn, including
+12 and 16 respectively. The CPU runs with decimal mode disabled
+(`setDecimalEnabled(false)`), matching the NES 2A03/2A07; the D status flag
+remains readable and writable. The full 256x240 framebuffer is drawn, including
 pixels hidden by CRT overscan in either region. Audio produced by the APU is
 resampled to the output device rate (48 kHz mono when supported, otherwise a
 supported preferred Int16 rate or stereo fallback) and played through

@@ -56,6 +56,7 @@ private:
     MasterClock clock;
     QImage image;
     QElapsedTimer elapsed;
+    qint64 previousNs;
     QAudioSink *audioSink;
     QIODevice *audioDevice;
     std::vector<int16_t> audioBacklog;
@@ -80,6 +81,7 @@ MainWindow::MainWindow(Cartridge *newCartridge) {
     cartridge = newCartridge;
     audioSink = 0;
     audioDevice = 0;
+    previousNs = 0;
     audioSampleRate = 48000;
     audioChannels = 1;
     timerId = 0;
@@ -154,31 +156,43 @@ void MainWindow::flushAudio() {
     while ((count = apu.readSamples(chunk, 1024)) > 0) {
         audioBacklog.insert(audioBacklog.end(), chunk, chunk + count);
     }
+    if (audioSink == 0 || audioDevice == 0) {
+        audioBacklog.clear();
+        return;
+    }
     size_t maxBacklog = (size_t)(audioSampleRate * 20 / 1000);
     if (audioBacklog.size() > maxBacklog) {
         size_t drop = audioBacklog.size() - maxBacklog;
         audioBacklog.erase(audioBacklog.begin(), audioBacklog.begin() + (long)drop);
-    }
-    if (audioSink == 0 || audioDevice == 0) {
-        return;
     }
     int frameBytes = audioChannels * 2;
     size_t freeFrames = (size_t)(audioSink->bytesFree() / frameBytes);
     if (freeFrames > audioBacklog.size()) {
         freeFrames = audioBacklog.size();
     }
-    if (freeFrames == 0) {
-        return;
-    }
     if (audioChannels == 1) {
-        qint64 written = audioDevice->write((const char *)&audioBacklog[0],
-                                            (qint64)(freeFrames * 2));
-        if (written > 0) {
+        while (freeFrames > 0 && !audioBacklog.empty()) {
+            size_t n = freeFrames;
+            if (n > audioBacklog.size()) {
+                n = audioBacklog.size();
+            }
+            qint64 written = audioDevice->write((const char *)&audioBacklog[0],
+                                                (qint64)(n * 2));
+            if (written <= 0) {
+                break;
+            }
             size_t done = (size_t)(written / 2);
+            if (done > n) {
+                done = n;
+            }
             if (done > audioBacklog.size()) {
                 done = audioBacklog.size();
             }
+            if (done == 0) {
+                break;
+            }
             audioBacklog.erase(audioBacklog.begin(), audioBacklog.begin() + (long)done);
+            freeFrames -= done;
         }
         return;
     }
@@ -200,6 +214,9 @@ void MainWindow::flushAudio() {
             break;
         }
         size_t done = (size_t)(written / 4);
+        if (done > n) {
+            done = n;
+        }
         if (done == 0) {
             break;
         }
@@ -224,6 +241,7 @@ void MainWindow::applyRegion() {
 void MainWindow::setup() {
     setupAudio();
     cpu.setBus(&bus);
+    cpu.setDecimalEnabled(false);
     apu.setSampleRate(audioSampleRate);
     applyRegion();
     bus.setPpu(&ppu);
@@ -263,6 +281,7 @@ void MainWindow::setup() {
     bus.setControllerButtons(1, 0);
     cpu.reset();
     elapsed.start();
+    previousNs = 0;
     timerId = startTimer(1, Qt::PreciseTimer);
 }
 
@@ -374,8 +393,9 @@ void MainWindow::timerEvent(QTimerEvent *event) {
         QWidget::timerEvent(event);
         return;
     }
-    qint64 nanoseconds = elapsed.nsecsElapsed();
-    elapsed.restart();
+    qint64 currentNs = elapsed.nsecsElapsed();
+    qint64 nanoseconds = currentNs - previousNs;
+    previousNs = currentNs;
     if (nanoseconds <= 0) {
         return;
     }
