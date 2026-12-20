@@ -66,8 +66,9 @@ and `getControllerButtons(port)` returns that state.
 
 ## Qt6 window
 
-`src/main.cpp` builds the `mes_ultimate` executable. It requires Qt6 Widgets,
-uses no display backend in the core library, and accepts a ROM path argument:
+`src/main.cpp` builds the `mes_ultimate` executable. It requires Qt6 Widgets
+and Qt6 Multimedia (for audio output), uses no display/audio backend in the
+core library, and accepts a ROM path argument:
 
 ```sh
 ./build/mes_ultimate path/to/rom.nes
@@ -75,8 +76,11 @@ uses no display backend in the core library, and accepts a ROM path argument:
 
 The window renders the PPU 256x240 framebuffer using a 64-entry NES RGB
 palette, integer-scaled with nearest-neighbour sampling, and paces emulation
-with the real-time NTSC master clock (21.477272 MHz). The current key mapping
-is:
+with the real-time NTSC master clock (21.477272 MHz). Audio produced by the
+APU is resampled to the output device rate (48 kHz mono when supported,
+otherwise a supported preferred Int16 rate or stereo fallback) and played
+through `QAudioSink`; the pipeline and latency handling are described in
+`docs/apu_audio.md`. The current key mapping is:
 
 - Z: A
 - X: B
@@ -87,6 +91,9 @@ is:
 
 ## Timing note
 
-OAM DMA selects 513 versus 514 cycles from CPU cycle parity via
-`(cpu->getCycleCount() & 1) != 0`. This is the intended timing model for now;
-no APU get/put-cycle integration is required.
+OAM DMA attempts its halt on the first cycle after the `$4014` write; CPU
+write cycles make the halt fail and retry, and the normal 513/514-cycle
+length follows from whether the halt needs an alignment cycle. The APU is
+clocked at the CPU rate and uses the same GET/PUT parity for frame counter
+steps and DMC DMA load/reload scheduling. DMC DMA has priority over OAM DMA
+and collision handling is described in `docs/apu_audio.md`.

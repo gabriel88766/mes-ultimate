@@ -1,23 +1,29 @@
 #include "oam_dma.hpp"
+#include "apu_nes.hpp"
 
 OamDma::OamDma() {
     bus = 0;
+    apu = 0;
     cpu = 0;
     ppu = 0;
-    pending = false;
-    active = false;
-    extraIdle = false;
-    cpuFirst = true;
-    releasePending = false;
-    startTick = 0;
     tickCount = 0;
     transferCount = 0;
     page = 0;
     buffer = 0;
-    idleRemaining = 0;
-    phase = 0;
+    oamPending = false;
+    oamState = 0;
     index = 0;
     remainingCycles = 0;
+    startCycle = 0;
+    cpuRdyLow = false;
+    dmcScheduled = false;
+    dmcActive = false;
+    dmcTargetCycle = 0;
+    dmcHaltCycle = 0;
+}
+
+void OamDma::setApu(ApuNes *newApu) {
+    apu = newApu;
 }
 
 void OamDma::setBus(Bus *newBus) {
@@ -34,33 +40,31 @@ void OamDma::setPpu(PpuNes *newPpu) {
 
 void OamDma::request(uint8_t newPage) {
     page = newPage;
-    pending = true;
-    active = false;
-    extraIdle = false;
-    if (cpu != 0) {
-        extraIdle = (cpu->getCycleCount() & 1) != 0;
-    }
-    idleRemaining = extraIdle ? 2 : 1;
-    phase = 1;
+    buffer = 0;
+    oamPending = true;
+    oamState = 1;
     index = 0;
-    remainingCycles = 513 + (extraIdle ? 1 : 0);
-    cpuFirst = false;
-    if (cpu != 0) {
-        cpuFirst = cpu->getCycleCount() > tickCount;
+
+    uint64_t cpuNow = (cpu != 0) ? cpu->getCycleCount() : 0;
+    uint64_t writeCycle = tickCount + 1;
+    if (cpu != 0 && cpuNow > tickCount) {
+        writeCycle = cpuNow;
     }
-    startTick = tickCount + (cpuFirst ? 2 : 1);
-    releasePending = false;
+    startCycle = writeCycle + 1;
+    remainingCycles = ((writeCycle & 1) == 0) ? 513 : 514;
+
+    cpuRdyLow = true;
     if (cpu != 0) {
         cpu->setRdy(false);
     }
 }
 
 bool OamDma::isActive() const {
-    return active || pending;
+    return oamPending || dmcScheduled || dmcActive;
 }
 
 int OamDma::getRemainingCycles() const {
-    if (!active && !pending) {
+    if (!oamPending) {
         return 0;
     }
     return remainingCycles;
@@ -75,59 +79,115 @@ void OamDma::leadingEdge() {
 
 void OamDma::fallingEdge() {
     tickCount++;
-    if (releasePending) {
-        releasePending = false;
-        if (cpu != 0) {
-            cpu->setRdy(true);
+    uint64_t cycle = tickCount;
+
+    bool cpuWrite = (cpu != 0) && cpu->wasLastCycleWrite();
+    bool cpuStalled = false;
+    if (cpuRdyLow) {
+        if (cpu == 0) {
+            cpuStalled = true;
+        } else if (!cpuWrite) {
+            cpuStalled = true;
         }
-    }
-    if (!active && !pending) {
-        return;
-    }
-    if (pending) {
-        if (tickCount < startTick) {
-            return;
-        }
-        pending = false;
-        active = true;
-        if (cpu != 0) {
-            cpu->setRdy(false);
-        }
-    }
-    if (!active) {
-        return;
     }
 
-    if (idleRemaining > 0) {
-        idleRemaining--;
-    } else if (phase == 1) {
-        uint16_t address = (uint16_t)(((uint16_t)page << 8) | (uint16_t)index);
-        buffer = (bus != 0) ? bus->read(address) : 0xFF;
-        phase = 2;
-    } else {
-        if (ppu != 0) {
-            ppu->writeRegister(0x2004, buffer);
+    bool dmcBusAccess = false;
+
+    if (!dmcActive && !dmcScheduled && apu != 0) {
+        bool isLoad = false;
+        if (apu->takeDmcDmaRequest(&isLoad)) {
+            dmcScheduled = true;
+            if (isLoad) {
+                // Load DMAs target the get cycle of the second APU cycle
+                // after the $4015 write (3 or 4 CPU cycles later).
+                dmcTargetCycle = cycle + (((cycle & 1) == 0) ? 4 : 3);
+            } else {
+                // Reload DMAs target a put cycle.
+                dmcTargetCycle = cycle + (((cycle & 1) == 0) ? 1 : 2);
+            }
         }
-        index++;
-        if (index >= 256) {
-            active = false;
-            pending = false;
-            remainingCycles = 0;
-            transferCount++;
-            phase = 1;
-            if (cpu != 0) {
-                if (cpuFirst) {
-                    cpu->setRdy(true);
+    }
+
+    if (dmcScheduled && cycle >= dmcTargetCycle) {
+        if (cpuStalled) {
+            dmcScheduled = false;
+            dmcActive = true;
+            dmcHaltCycle = cycle;
+        }
+    }
+
+    if (dmcActive) {
+        uint64_t elapsed = cycle - dmcHaltCycle;
+        if (elapsed >= 2 && (cycle & 1) == 0) {
+            uint16_t address = (apu != 0) ? apu->getDmcAddress() : 0;
+            uint8_t value = (bus != 0) ? bus->read(address) : 0;
+            dmcActive = false;
+            dmcBusAccess = true;
+            if (apu != 0) {
+                apu->completeDmcFetch(value);
+            }
+        }
+    }
+
+    bool oamHaltFailed = false;
+    if (oamPending && oamState != 0 && cycle >= startCycle) {
+        if (oamState == 1) {
+            if (cpuStalled) {
+                oamState = 2;
+            } else if (cpuWrite) {
+                oamHaltFailed = true;
+            }
+        } else if (oamState == 2) {
+            if ((cycle & 1) == 0) {
+                if (!dmcBusAccess) {
+                    uint16_t address = (uint16_t)(((uint16_t)page << 8) | (uint16_t)index);
+                    buffer = (bus != 0) ? bus->read(address) : 0xFF;
+                    oamState = 3;
                 } else {
-                    releasePending = true;
+                    remainingCycles += 2;
                 }
             }
-        } else {
-            phase = 1;
+        } else if (oamState == 3) {
+            if ((cycle & 1) == 1) {
+                if (ppu != 0) {
+                    ppu->writeRegister(0x2004, buffer);
+                }
+                index++;
+                if (index >= 256) {
+                    oamPending = false;
+                    oamState = 0;
+                    index = 0;
+                    remainingCycles = 0;
+                    transferCount++;
+                } else {
+                    oamState = 2;
+                }
+            }
         }
     }
 
-    if (remainingCycles > 0) {
-        remainingCycles--;
+    if (oamPending && oamState != 0 && cycle >= startCycle) {
+        if (oamHaltFailed) {
+            remainingCycles = (((cycle + 1) & 1) == 0) ? 514 : 513;
+        } else if (remainingCycles > 0) {
+            remainingCycles--;
+        }
+    }
+
+    bool holdCpu = false;
+    if (oamPending && oamState != 0) {
+        holdCpu = true;
+    }
+    if (dmcScheduled && cycle + 1 >= dmcTargetCycle) {
+        holdCpu = true;
+    }
+    if (dmcActive) {
+        holdCpu = true;
+    }
+    if (holdCpu != cpuRdyLow) {
+        cpuRdyLow = holdCpu;
+        if (cpu != 0) {
+            cpu->setRdy(!holdCpu);
+        }
     }
 }

@@ -67,6 +67,7 @@ public:
     uint64_t getCycleCount() const;
     bool isJammed() const;
     bool isAtInstructionBoundary() const;
+    bool wasLastCycleWrite() const;
     uint8_t getA() const;
     uint8_t getX() const;
     uint8_t getY() const;
@@ -101,6 +102,7 @@ private:
     bool jammed;
     bool pollingDisabled;
     bool suppressPollThisCycle;
+    bool lastCycleWrite;
     bool inInterruptSequence;
     CpuOp currentOp;
     CpuMode currentMode;

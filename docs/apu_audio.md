@@ -1,0 +1,196 @@
+# NES APU, audio output and DMC DMA
+
+The APU is implemented in `include/apu_nes.hpp` and `src/apu_nes.cpp` as a
+`Hardware` component. The frontend audio pipeline and DMC DMA scheduler live
+in `src/main.cpp` and `src/oam_dma.cpp`.
+
+## Clocking: CPU-rate APU with GET/PUT phases
+
+On NTSC the APU is clocked at the CPU rate: give `ApuNes` the same master
+clock divider as the CPU (12). Internally the APU derives its traditional
+APU-cycle timers (pulse timers, frame sequencer) by dividing CPU cycles by
+two. Triangle, noise and DMC timers run directly at the CPU rate.
+
+Each CPU cycle is either a GET or a PUT half of an APU cycle:
+
+- even CPU cycle index: GET (first half of an APU cycle)
+- odd CPU cycle index: PUT (second half of an APU cycle)
+
+This is the same parity used by `OamDma` (`(cpu->getCycleCount() & 1) != 0`)
+and `Cpu6502::wasLastCycleWrite()`. DMC DMA aligns its sample fetch to a GET
+cycle; OAM DMA selects 513 versus 514 cycles from the write parity; frame
+counter steps occur on PUT phases. No APU get/put-cycle integration is
+required elsewhere.
+
+## Frame counter
+
+`$4017` writes select the 4-step or 5-step sequence, set the interrupt
+inhibit flag, and reset the frame counter. As on hardware, the reset takes
+effect 3 or 4 CPU cycles after the write depending on GET/PUT phase. In
+5-step mode (`$4017` bit 7 set) quarter- and half-frame clocks happen
+immediately when the reset takes effect.
+
+The frame sequencer runs on APU cycles:
+
+- 4-step mode: quarter frame at 3728 PUT, half frame at 7456 PUT, quarter
+  frame at 11185 PUT, and half frame at 14914 PUT. The frame IRQ flag is set
+  at 14914 GET and again at 14914 PUT and the 14915 GET wrap when the inhibit
+  flag is clear; this three-phase window allows a `$4015` read to clear and
+  immediately re-set the flag on the boundary. The sequence wraps at 14915
+  GET (0/14915), giving one IRQ per 29830 CPU cycles.
+- 5-step mode: quarter at 3728 PUT, half at 7456 PUT, quarter at 11185 PUT,
+  no clock at 14914, quarter and half together at 18640 PUT, then wrap at
+  18641 GET. The frame IRQ flag is never set.
+
+Quarter-frame clocks update the pulse/noise envelopes and the triangle
+linear counter. Half-frame clocks update the pulse length counters, the
+triangle/noise length counters, and the pulse sweep units.
+
+Reading `$4015` returns length-counter status, DMC bytes-remaining, frame IRQ
+and DMC IRQ bits, then clears the frame IRQ flag. Writing `$4015` sets the
+channel enable bits, starts/stops the DMC, and clears the DMC IRQ flag.
+An IRQ callback registered through `ApuNes::setIrqCallback()` drives
+`Cpu6502::setIrq()`.
+
+## Channels
+
+- **Pulse 1/2**: 11-bit timer at APU cycles, 8-step duty sequencer with the
+  standard four duty sequences, volume envelope (loop/constant/decay),
+  length counter, and sweep unit. Pulse 1 negate adds the ones' complement
+  (`-c-1`); pulse 2 adds the two's complement (`-c`). Periods below 8 or
+  sweep targets above `$7FF` silence the channel.
+- **Triangle**: 11-bit timer at CPU cycles, 32-step triangle sequencer,
+  length counter and linear counter. The triangle DAC holds its last value
+  when the sequencer stops (including at power-up, where value 15 is
+  present), matching hardware's non-zero contribution to the mixer.
+- **Noise**: 15-bit LFSR clocked by the 16-entry CPU-cycle period table,
+  feedback from bits 0 and 1 (or bits 0 and 6 in periodic mode), length
+  counter and volume envelope. The shift register powers up with value 1.
+- **DMC**: rate timer from the 16-entry CPU-cycle period table, 8-bit output
+  shift register/counter with the 8-clock silence cycle, 7-bit DAC, sample
+  buffer, address/bytes-remaining counters, loop flag and IRQ flag. The
+  output unit always runs; it waits for the current 8-clock cycle to end
+  before loading a buffered sample byte.
+
+## Mixer
+
+The mixer follows the documented nonlinear formulas using two lookup tables:
+
+- `pulse_out = pulse_table[pulse1 + pulse2]`, 31 entries,
+  `95.52 / (8128 / n + 100)` (zero when both pulse channels are zero)
+- `tnd_out = tnd_table[3 * triangle + 2 * noise + dmc]`, 203 entries,
+  `163.67 / (24329 / n + 100)` (zero when all TND channels are zero)
+- `output = pulse_out + tnd_out`, in the range 0.0 to 1.0
+
+## Audio output pipeline
+
+`ApuNes` renders mono signed 16-bit samples at a configurable rate
+(`setSampleRate()`, default 48000 Hz):
+
+1. Every CPU cycle the mixer output is accumulated.
+2. A fractional accumulator advances by `sampleRate` per CPU cycle against
+   the 1789773 Hz CPU clock, so output samples are produced at the exact
+   average rate without assuming an integer number of CPU cycles per sample.
+3. Each output sample is the box-average of the mixer values accumulated
+   since the previous sample. This both resamples and suppresses aliasing.
+4. A first-order high-pass filter at 90 Hz removes the hardware DC offset,
+   and a first-order low-pass filter at 14 kHz models the NES output stage.
+5. Samples are placed in a 32768-entry ring buffer and read by the frontend
+   with `readSamples()`.
+
+The Qt6 frontend (`src/main.cpp`) sends samples to `QAudioSink` in push mode
+using an Int16 output format (48 kHz mono when supported, otherwise a
+supported preferred device rate or stereo fallback), with a 20 ms device
+buffer and a 20 ms backlog cap. The 1 ms precise timer drains the APU ring
+buffer and writes only the free space reported by `bytesFree()`. Excess
+samples beyond 20 ms are dropped to bound latency, keeping steady-state
+ear-to-output latency around the audio device buffer plus hardware latency
+(well under 50 ms in normal operation). If no audio output device or
+supported format is available, emulation continues silently with a message
+on stderr.
+
+Because the emulator is paced by real time and samples are resampled with a
+fractional accumulator, a small mismatch between the audio device clock and
+the emulation clock is absorbed by the backlog rather than producing periodic
+glitches.
+
+## DMC DMA and OAM DMA interaction
+
+`ApuNes` exposes pending DMC fetches through `takeDmcDmaRequest()`, which
+returns whether the request is a load DMA (initial `$4015` enable) or a
+reload DMA (sample buffer emptied). `OamDma` owns the shared DMA state
+machine and reports both OAM and DMC activity through `isActive()`.
+
+Load DMAs attempt to halt on the GET cycle of the second APU cycle after the
+`$4015` write (3 or 4 CPU cycles after the write, depending on its GET/PUT
+phase). Reload DMAs attempt to halt on a PUT cycle. On the halt attempt, or on
+each subsequent retry after a failed attempt, the DMA controller halts the
+CPU through RDY. A halt only succeeds on a CPU read cycle: if the CPU is
+performing a write, the write completes and the DMA retries on the next
+cycle. `Cpu6502::wasLastCycleWrite()` exposes this condition; read-modify-write
+instructions can therefore delay halting for two write cycles, and interrupt
+sequences can delay it for three.
+
+After a successful DMC halt, the DMA performs:
+
+1. a halt cycle (no bus access),
+2. one dummy cycle (no bus access),
+3. if the next cycle is not GET, one alignment cycle (no bus access),
+4. a GET read of the sample byte from the bus, passed back through
+   `ApuNes::completeDmcFetch()`.
+
+A load DMA normally has a GET halt, so dummy is PUT and the fetch is the next
+GET: 3 cycles total. A reload DMA normally has a PUT halt, so dummy is GET,
+alignment is PUT, and the fetch is GET: 4 cycles total. An odd number of
+delayed halt cycles swaps the halt parity and therefore the 3/4-cycle cost.
+
+OAM DMA is scheduled to halt on the first CPU cycle after the `$4014` write,
+performs the same write-delayed halt retry and optional alignment, then
+256 alternating GET reads and PUT writes to `$2004`. The transfer takes 513
+cycles when the write was on GET and 514 when it was on PUT, not counting any
+failed halt cycles consumed by CPU writes.
+
+DMC DMA has priority over OAM DMA on conflicting access cycles. No-access
+cycles (halt, dummy and alignment) overlap with OAM cycles, so a DMC fetch in
+the middle of an OAM transfer displaces one OAM GET, forces an OAM alignment
+cycle, and costs 2 extra cycles. If the DMC halt lands on the second-to-last
+or last OAM PUT, the dummy/alignment overlap the remaining OAM cycles and the
+net cost is 1 or 3 cycles respectively (the DMC GET then follows OAM
+completion). OAM DMA always copies from the most recently written page, so a
+read-modify-write to `$4014` transfers the second write's page.
+
+## Using the APU
+
+```cpp
+ApuNes apu;
+apu.setDivider(12);      // same divider as CPU on NTSC
+apu.setSampleRate(48000);
+apu.setIrqCallback([](void *ctx, bool asserted) {
+    static_cast<Cpu6502 *>(ctx)->setIrq(asserted);
+}, &cpu);
+bus.setApu(&apu);
+dma.setApu(&apu);
+clock.addHardware(&apu);
+```
+
+The CPU bus routes `$4000-$4013`, `$4015` and `$4017` writes to the APU,
+and `$4015` reads return the APU status register. `$4016`/`$4017` reads
+remain the standard controller ports.
+
+## Validation
+
+`tests/test_apu.cpp` covers power-up status, frame counter period/IRQ,
+inhibit and 5-step modes, frame reset timing for both parities, length
+tables/enable behavior, pulse/envelope/sweep output, triangle/linear counter
+and sequencer, noise LFSR output, DMC sample fetch/loop/IRQ/DAC stepping,
+the mixer formulas, sample generation rate, integration tests that run a CPU
+program through real DMC DMA fetches and verify load/reload and write-delayed
+stall timing, and OAM/DMC collision tests covering the start, middle,
+second-to-last and last OAM PUT positions.
+
+## References
+
+- NESdev Wiki: APU, APU basics, APU Pulse, APU Triangle, APU Noise, APU
+  DMC, APU Envelope, APU Length Counter, APU Frame Counter, APU Mixer, DMA
+- blargg's NES APU Sound Hardware Reference (`tmp/task4/apu_ref.txt`)
+- Task 4 source documents under `tmp/task4/`

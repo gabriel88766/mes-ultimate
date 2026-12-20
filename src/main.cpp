@@ -1,7 +1,10 @@
 #include <QApplication>
+#include <QAudioFormat>
+#include <QAudioSink>
 #include <QFocusEvent>
 #include <QImage>
 #include <QKeyEvent>
+#include <QMediaDevices>
 #include <QPainter>
 #include <QTimerEvent>
 #include <QWidget>
@@ -9,7 +12,9 @@
 
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
+#include "apu_nes.hpp"
 #include "cartridge.hpp"
 #include "cpu6502.hpp"
 #include "masterclock.hpp"
@@ -47,13 +52,21 @@ private:
     Cpu6502 cpu;
     PpuNes ppu;
     OamDma dma;
+    ApuNes apu;
     MasterClock clock;
     QImage image;
     QElapsedTimer elapsed;
+    QAudioSink *audioSink;
+    QIODevice *audioDevice;
+    std::vector<int16_t> audioBacklog;
+    int audioSampleRate;
+    int audioChannels;
     int timerId;
     uint8_t buttons;
 
     void setup();
+    void setupAudio();
+    void flushAudio();
     void captureFrame();
     void setKey(int key, bool pressed);
     void releaseAllKeys();
@@ -61,6 +74,10 @@ private:
 
 MainWindow::MainWindow(Cartridge *newCartridge) {
     cartridge = newCartridge;
+    audioSink = 0;
+    audioDevice = 0;
+    audioSampleRate = 48000;
+    audioChannels = 1;
     timerId = 0;
     buttons = 0;
     image = QImage(256, 240, QImage::Format_RGB888);
@@ -76,16 +93,130 @@ MainWindow::~MainWindow() {
     if (timerId != 0) {
         killTimer(timerId);
     }
+    if (audioSink != 0) {
+        audioSink->stop();
+    }
+}
+
+void MainWindow::setupAudio() {
+    QAudioFormat format;
+    format.setSampleFormat(QAudioFormat::Int16);
+    format.setChannelCount(1);
+    format.setSampleRate(48000);
+    QAudioDevice device = QMediaDevices::defaultAudioOutput();
+    if (device.isNull()) {
+        fprintf(stderr, "Audio output unavailable, running without sound\n");
+        return;
+    }
+    if (!device.isFormatSupported(format)) {
+        QAudioFormat preferred = device.preferredFormat();
+        if (preferred.sampleFormat() == QAudioFormat::Int16 &&
+            preferred.channelCount() >= 1 && preferred.channelCount() <= 2 &&
+            preferred.sampleRate() >= 8000 && preferred.sampleRate() <= 192000) {
+            format = preferred;
+        } else {
+            format.setChannelCount(2);
+            if (!device.isFormatSupported(format)) {
+                fprintf(stderr, "Audio format %d Hz mono/stereo S16 unavailable, running without sound\n",
+                        audioSampleRate);
+                return;
+            }
+        }
+    }
+    audioSampleRate = format.sampleRate();
+    audioChannels = format.channelCount();
+    audioSink = new QAudioSink(device, format, this);
+    int frameBytes = audioChannels * 2;
+    int bufferBytes = audioSampleRate / 50 * frameBytes;
+    if (bufferBytes < 1024) {
+        bufferBytes = 1024;
+    }
+    audioSink->setBufferSize(bufferBytes);
+    audioDevice = audioSink->start();
+    if (audioDevice == 0) {
+        fprintf(stderr, "Unable to start audio output\n");
+        delete audioSink;
+        audioSink = 0;
+        return;
+    }
+}
+
+void MainWindow::flushAudio() {
+    int16_t chunk[1024];
+    int count;
+    while ((count = apu.readSamples(chunk, 1024)) > 0) {
+        audioBacklog.insert(audioBacklog.end(), chunk, chunk + count);
+    }
+    size_t maxBacklog = (size_t)(audioSampleRate * 20 / 1000);
+    if (audioBacklog.size() > maxBacklog) {
+        size_t drop = audioBacklog.size() - maxBacklog;
+        audioBacklog.erase(audioBacklog.begin(), audioBacklog.begin() + (long)drop);
+    }
+    if (audioSink == 0 || audioDevice == 0) {
+        return;
+    }
+    int frameBytes = audioChannels * 2;
+    size_t freeFrames = (size_t)(audioSink->bytesFree() / frameBytes);
+    if (freeFrames > audioBacklog.size()) {
+        freeFrames = audioBacklog.size();
+    }
+    if (freeFrames == 0) {
+        return;
+    }
+    if (audioChannels == 1) {
+        qint64 written = audioDevice->write((const char *)&audioBacklog[0],
+                                            (qint64)(freeFrames * 2));
+        if (written > 0) {
+            size_t done = (size_t)(written / 2);
+            if (done > audioBacklog.size()) {
+                done = audioBacklog.size();
+            }
+            audioBacklog.erase(audioBacklog.begin(), audioBacklog.begin() + (long)done);
+        }
+        return;
+    }
+    int16_t stereo[1024];
+    while (freeFrames > 0 && !audioBacklog.empty()) {
+        size_t n = freeFrames;
+        if (n > 512) {
+            n = 512;
+        }
+        if (n > audioBacklog.size()) {
+            n = audioBacklog.size();
+        }
+        for (size_t i = 0; i < n; i++) {
+            stereo[i * 2] = audioBacklog[i];
+            stereo[i * 2 + 1] = audioBacklog[i];
+        }
+        qint64 written = audioDevice->write((const char *)stereo, (qint64)(n * 4));
+        if (written <= 0) {
+            break;
+        }
+        size_t done = (size_t)(written / 4);
+        if (done == 0) {
+            break;
+        }
+        if (done > audioBacklog.size()) {
+            done = audioBacklog.size();
+        }
+        audioBacklog.erase(audioBacklog.begin(), audioBacklog.begin() + (long)done);
+        freeFrames -= done;
+    }
 }
 
 void MainWindow::setup() {
+    setupAudio();
     cpu.setBus(&bus);
+    apu.setSampleRate(audioSampleRate);
     ppu.setDivider(4);
     cpu.setDivider(12);
     dma.setDivider(12);
+    apu.setDivider(12);
     bus.setPpu(&ppu);
+    bus.setApu(&apu);
     bus.setOamDma(&dma);
     bus.setCartridgeBus(cartridge);
+    dma.setApu(&apu);
     dma.setBus(&bus);
     dma.setCpu(&cpu);
     dma.setPpu(&ppu);
@@ -93,9 +224,13 @@ void MainWindow::setup() {
     ppu.setMirroring(cartridge->getMirroring());
     clock.addHardware(&cpu);
     clock.addHardware(&ppu);
+    clock.addHardware(&apu);
     clock.addHardware(&dma);
     ppu.setNmiCallback([](void *ctx, bool asserted) {
         static_cast<Cpu6502 *>(ctx)->setNmi(asserted);
+    }, &cpu);
+    apu.setIrqCallback([](void *ctx, bool asserted) {
+        static_cast<Cpu6502 *>(ctx)->setIrq(asserted);
     }, &cpu);
     bus.setControllerButtons(0, 0);
     bus.setControllerButtons(1, 0);
@@ -226,6 +361,7 @@ void MainWindow::timerEvent(QTimerEvent *event) {
             frameUpdated = true;
         }
     }
+    flushAudio();
     if (frameUpdated) {
         update();
     }

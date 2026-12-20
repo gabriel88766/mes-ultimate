@@ -1,16 +1,22 @@
 #include "nes_bus.hpp"
+#include "apu_nes.hpp"
 
 #include <cstring>
 
 NesBus::NesBus() {
     memset(ram, 0, sizeof(ram));
     ppu = 0;
+    apu = 0;
     dma = 0;
     cartridge = 0;
 }
 
 void NesBus::setPpu(PpuNes *newPpu) {
     ppu = newPpu;
+}
+
+void NesBus::setApu(ApuNes *newApu) {
+    apu = newApu;
 }
 
 void NesBus::setOamDma(OamDma *newDma) {
@@ -48,6 +54,12 @@ uint8_t NesBus::read(uint16_t address) {
         }
         return 0;
     }
+    if (address == 0x4015) {
+        if (apu != 0) {
+            return apu->readRegister(address);
+        }
+        return 0;
+    }
     if (address == 0x4016 || address == 0x4017) {
         int port = (address == 0x4017) ? 1 : 0;
         uint8_t bit = controllers[port].readBit();
@@ -78,6 +90,13 @@ void NesBus::write(uint16_t address, uint8_t value) {
     if (address == 0x4014) {
         if (dma != 0) {
             dma->request(value);
+        }
+        return;
+    }
+    if (address == 0x4015 || address == 0x4017 ||
+        (address >= 0x4000 && address <= 0x4013)) {
+        if (apu != 0) {
+            apu->writeRegister(address, value);
         }
         return;
     }

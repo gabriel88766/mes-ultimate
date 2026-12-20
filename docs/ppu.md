@@ -68,15 +68,23 @@ framebuffer and lookup helpers are kept for logic tests.
 
 - `NesBus` maps 2 KiB internal RAM with mirrors at `$0800-$1FFF`, PPU
   registers with 8-byte mirrors at `$2000-$3FFF`, `$4014` write for OAM DMA,
-  `$4016`/`$4017` standard controller ports, and an optional cartridge bus
-  for `$4020-$FFFF`. Unmapped reads safely return 0 instead of crashing.
+  `$4000-$4013`/`$4015`/`$4017` writes and `$4015` reads for the optional
+  APU, `$4016`/`$4017` standard controller reads, and an optional cartridge
+  bus for `$4020-$FFFF`. Unmapped reads safely return 0 instead of crashing.
 - Writing a page number to `$4014` asserts CPU RDY low through
-  `Cpu6502::setRdy(false)`. The transfer starts on the following CPU cycle,
-  performs one or two idle cycles (513 total cycles on an even start cycle,
-  514 on an odd start cycle), then 256 alternating read/write pairs writing
-  to PPU OAMDATA (`$2004`), and releases the CPU afterwards.
+  `Cpu6502::setRdy(false)`. OAM DMA attempts to halt on the first CPU cycle
+  after the write; a CPU write cycle makes the halt fail and retry on the
+  next cycle. After the halt, an alignment cycle is inserted if the next
+  cycle is not a GET, then 256 alternating GET read / PUT write pairs write
+  to PPU OAMDATA (`$2004`). The transfer takes 513 cycles on a GET write
+  (halt is PUT, no alignment) or 514 on a PUT write (halt is GET, then an
+  alignment PUT), excluding failed halt cycles; the last write to `$4014`
+  supplies the page so read-modify-write copies the second page.
 - `Cpu6502` supports RDY stalling on read cycles while allowing write cycles
-  to complete, and exposes `getCycleCount()` for DMA parity and bus timing.
+  to complete, and exposes `getCycleCount()` for DMA parity and bus timing
+  plus `wasLastCycleWrite()` for DMA halt deferral. OAM DMA retries failed
+  halts on CPU writes, and pauses on DMC GET cycles while a DMC fetch takes
+  priority; no-access DMA cycles overlap (see `docs/apu_audio.md`).
 
 ## Validation
 
@@ -85,7 +93,8 @@ scroll registers, PPU memory mirrors, PPUDATA buffers/palette reads, OAM
 access rules, background and fine-X scrolling, odd-frame skipping, sprite
 rendering/priority/flips/clipping/8x16, sprite 0 hit, sprite overflow,
 nonzero OAMADDR evaluation, NES bus mapping, and OAM DMA timing/transfers
-for both start parities and NMI integration with the CPU.
+for both start parities and NMI integration with the CPU. APU, write-delayed
+DMA and DMC/OAM collision tests live in `tests/test_apu.cpp`.
 
 ## References
 

@@ -59,6 +59,7 @@ Cpu6502::Cpu6502() {
     jammed = false;
     pollingDisabled = false;
     suppressPollThisCycle = false;
+    lastCycleWrite = false;
     inInterruptSequence = false;
     currentOp = OP_NOP;
     currentMode = MODE_IMP;
@@ -135,6 +136,10 @@ bool Cpu6502::isAtInstructionBoundary() const {
     return !jammed && head < tail && ops[head] == COP_FETCH;
 }
 
+bool Cpu6502::wasLastCycleWrite() const {
+    return lastCycleWrite;
+}
+
 uint8_t Cpu6502::getA() const { return a; }
 uint8_t Cpu6502::getX() const { return x; }
 uint8_t Cpu6502::getY() const { return y; }
@@ -170,6 +175,7 @@ void Cpu6502::leadingEdge() {
 
 void Cpu6502::fallingEdge() {
     cycleCount++;
+    lastCycleWrite = false;
     if (jammed) {
         return;
     }
@@ -178,7 +184,9 @@ void Cpu6502::fallingEdge() {
         tail = 0;
         pushOp(COP_FETCH);
     }
-    if (!rdyLine && !nextOpIsWrite()) {
+    bool writeCycle = nextOpIsWrite();
+    lastCycleWrite = writeCycle;
+    if (!rdyLine && !writeCycle) {
         sampleInputs();
         return;
     }

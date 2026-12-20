@@ -6,9 +6,12 @@
 #include "cpu6502.hpp"
 #include "ppu_nes.hpp"
 
+class ApuNes;
+
 class OamDma : public Hardware {
 public:
     OamDma();
+    void setApu(ApuNes *newApu);
     void setBus(Bus *newBus);
     void setCpu(Cpu6502 *newCpu);
     void setPpu(PpuNes *newPpu);
@@ -23,20 +26,21 @@ protected:
 
 private:
     Bus *bus;
+    ApuNes *apu;
     Cpu6502 *cpu;
     PpuNes *ppu;
-    bool pending;
-    bool active;
-    bool extraIdle;
-    bool cpuFirst;
-    bool releasePending;
-    uint64_t startTick;
     uint64_t tickCount;
     uint64_t transferCount;
     uint8_t page;
     uint8_t buffer;
-    int idleRemaining;
-    int phase;
+    bool oamPending;
+    int oamState;
     int index;
     int remainingCycles;
+    uint64_t startCycle;
+    bool cpuRdyLow;
+    bool dmcScheduled;
+    bool dmcActive;
+    uint64_t dmcTargetCycle;
+    uint64_t dmcHaltCycle;
 };
