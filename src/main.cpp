@@ -136,10 +136,14 @@ void MainWindow::setupAudio() {
     audioChannels = format.channelCount();
     audioSink = new QAudioSink(device, format, this);
     int frameBytes = audioChannels * 2;
-    int bufferBytes = audioSampleRate / 50 * frameBytes;
-    if (bufferBytes < 1024) {
-        bufferBytes = 1024;
+    // Keep at least 2048 frames buffered: audio backends may only release
+    // small processing quanta (commonly 1024 frames), and a shorter device
+    // buffer underruns and halves throughput in that case.
+    int bufferFrames = audioSampleRate / 20;
+    if (bufferFrames < 2048) {
+        bufferFrames = 2048;
     }
+    int bufferBytes = bufferFrames * frameBytes;
     audioSink->setBufferSize(bufferBytes);
     audioDevice = audioSink->start();
     if (audioDevice == 0) {

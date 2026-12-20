@@ -136,9 +136,13 @@ square, since NES 2.0 submapper bits are not interpreted.
 
 The Qt6 frontend (`src/main.cpp`) sends samples to `QAudioSink` in push mode
 using an Int16 output format (48 kHz mono when supported, otherwise a
-supported preferred device rate or stereo fallback), with a 20 ms device
-buffer and a 20 ms backlog cap. The 1 ms precise timer drains the APU ring
-buffer and writes only the free space reported by `bytesFree()`. The backlog
+supported preferred device rate or stereo fallback), with a 50 ms device
+buffer (at least 2048 frames) and a 20 ms backlog cap. The 1 ms precise timer
+drains the APU ring buffer and writes only the free space reported by
+`bytesFree()`. The device buffer is kept larger than backend processing
+quanta so the sink does not underrun and throttle below real time on short
+buffers (for example 20 ms mono will typically only consume half the expected
+frame rate with the Qt FFmpeg backend). The backlog
 holds mono samples; both the mono and stereo push paths repeatedly write
 complete frames, subtract the number of frames actually accepted by the
 device, and erase those samples from the front of the backlog. Only the free
@@ -146,8 +150,8 @@ frame count derived from `bytesFree()` and the current backlog size is
 written, so a partial `write()` leaves the remainder queued. Excess samples
 beyond 20 ms are dropped from the oldest end of the backlog to bound latency,
 keeping steady-state ear-to-output latency around the audio device buffer
-plus hardware latency (well under 50 ms in normal operation). If no audio
-output device or supported format is available, emulation continues silently
+plus hardware latency (typically around 60-80 ms with the 50 ms buffer and
+20 ms backlog). If no audio output device or supported format is available, emulation continues silently
 with a message on stderr.
 
 The frontend timer uses cumulative `QElapsedTimer::nsecsElapsed()` timestamps
