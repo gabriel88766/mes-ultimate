@@ -651,6 +651,235 @@ static void testMapper5Mmc5() {
 }
 
 
+static void testMapper19Namco163() {
+    // 128 KiB PRG (16 8 KiB banks), 128 KiB CHR (128 1 KiB banks).
+    std::vector<uint8_t> rom = makeMappedRom(8, 16, 19, 0x10, 0x40);
+    Cartridge cart;
+    check(cart.loadData(&rom[0], rom.size()), "load mapper 19 Namco 163");
+    checkEq(cart.getMapper(), 19, "mapper 19 number");
+    check(cart.hasChrRam() == false, "Namco 163 uses CHR ROM");
+    checkEq(cart.read(0x8000), 0x10, "N163 power-up PRG bank 0 at $8000");
+    checkEq(cart.read(0xA000), 0x10, "N163 power-up PRG bank 0 at $A000");
+    checkEq(cart.read(0xC000), 0x10, "N163 power-up PRG bank 0 at $C000");
+    checkEq(cart.read(0xE000), 0x88, "N163 last bank fixed at $E000");
+
+    // Three switchable 8 KiB PRG banks and one fixed last bank.
+    cart.write(0xE000, 0x02);
+    cart.write(0xE800, 0x05);
+    cart.write(0xF000, 0x07);
+    checkEq(cart.read(0x8000), 0x20, "N163 $E000 selects PRG bank at $8000");
+    checkEq(cart.read(0xA000), 0x38, "N163 $E800 selects PRG bank at $A000");
+    checkEq(cart.read(0xC000), 0x48, "N163 $F000 selects PRG bank at $C000");
+    checkEq(cart.read(0xE000), 0x88, "N163 fixed last bank unchanged");
+    cart.write(0xE000, 0x3E);
+    cart.write(0xE800, 0x3F);
+    cart.write(0xF000, 0x3D);
+    checkEq(cart.read(0x8000), 0x80, "N163 out-of-range PRG bank list wraps");
+    checkEq(cart.read(0xA000), 0x88, "N163 out-of-range PRG bank list wraps last");
+    checkEq(cart.read(0xC000), 0x78, "N163 out-of-range PRG bank list wraps $F000");
+    cart.write(0xE000, 0x00);
+    cart.write(0xE800, 0x00);
+    cart.write(0xF000, 0x00);
+
+    // Eight 1 KiB CHR banks at PPU $0000-$1FFF.
+    const uint16_t chrRegs[8] = {
+        0x8000, 0x8800, 0x9000, 0x9800,
+        0xA000, 0xA800, 0xB000, 0xB800
+    };
+    for (int i = 0; i < 8; i++) {
+        cart.write(chrRegs[i], (uint8_t)(5 + i));
+        checkEq(cart.readChr((uint16_t)(i * 0x0400)),
+                (uint32_t)(0x40 + 5 + i), "N163 1K CHR bank mapping");
+    }
+
+    PpuNes ppu;
+    ppu.setPpuBus(cart.getPpuBus());
+    ppu.setMirroring(cart.getMirroring());
+    cart.setPpu(&ppu);
+    while (ppu.isWarmup()) {
+        ppu.tick();
+    }
+
+    // $E0-$FF values select CIRAM when $E800 bits 6/7 are clear.
+    cart.write(0x8000, 0xE0);
+    ppu.writeCiram(0x0123, 0xAB);
+    checkEq(cart.readChr(0x0123), 0xAB, "N163 $E0 CHR maps CIRAM page 0");
+    cart.writeChr(0x0222, 0xCD);
+    checkEq(ppu.readCiram(0x0222), 0xCD, "N163 CIRAM pattern page writable");
+    cart.write(0x8800, 0xE1);
+    ppu.writeCiram(0x0400 + 0x0234, 0x77);
+    checkEq(cart.readChr(0x0400 + 0x0234), 0x77,
+            "N163 $E1 CHR maps CIRAM page 1");
+
+    // Setting $E800 bit 6/7 makes $E0-$FF use the last CHR banks instead.
+    cart.write(0xE800, 0x40);
+    cart.write(0x8000, 0xE5); // 0xE5 & 0x7F = 0x65 = bank 101
+    checkEq(cart.readChr(0x0000), 0xA5, "N163 $E800.6 CHR bank from $E0-$FF");
+    cart.write(0xE800, 0x80);
+    cart.write(0xA000, 0xE2); // 0xE2 & 0x7F = 0x62 = bank 98
+    checkEq(cart.readChr(0x1000), 0xA2, "N163 $E800.7 CHR bank from $E0-$FF");
+    cart.write(0xE800, 0x00);
+    cart.write(0xA000, 0xE2);
+    ppu.writeCiram(0x0040, 0x55);
+    checkEq(cart.readChr(0x1040), 0x55,
+            "N163 high half CIRAM pattern mapping");
+
+    // Four nametable pages at PPU $2000-$2FFF map to CHR or CIRAM.
+    cart.write(0xC000, 0x05);
+    cart.write(0xC800, 0x07);
+    uint8_t value = 0;
+    check(cart.readNametable(0x2000, &value), "N163 handles nametable read");
+    checkEq(value, 0x45, "N163 $C000 maps CHR bank to $2000");
+    cart.readNametable(0x2400, &value);
+    checkEq(value, 0x47, "N163 $C800 maps CHR bank to $2400");
+    cart.write(0xD000, 0xE0);
+    cart.write(0xD800, 0xE1);
+    ppu.writeCiram(0x0050, 0x99);
+    ppu.writeCiram(0x0400 + 0x0060, 0x66);
+    cart.readNametable(0x2850, &value);
+    checkEq(value, 0x99, "N163 nametable $2800 maps CIRAM page 0");
+    cart.readNametable(0x2C60, &value);
+    checkEq(value, 0x66, "N163 nametable $2C00 maps CIRAM page 1");
+    cart.writeNametable(0x2860, 0x77);
+    checkEq(ppu.readCiram(0x0060), 0x77, "N163 nametable write reaches CIRAM");
+    cart.writeNametable(0x2000, 0x11);
+    cart.readNametable(0x2000, &value);
+    checkEq(value, 0x45, "N163 nametable write to CHR ROM ignored");
+
+    // External 8 KiB PRG RAM write protection per 2 KiB region.
+    cart.write(0x6000, 0x11);
+    checkEq(cart.read(0x6000), 0x00, "N163 PRG RAM read-only after reset");
+    cart.write(0xF800, 0x40);
+    cart.write(0x6000, 0x11);
+    cart.write(0x6800, 0x22);
+    cart.write(0x7000, 0x33);
+    cart.write(0x7800, 0x44);
+    checkEq(cart.read(0x6000), 0x11, "N163 $F800=$40 enables all PRG RAM");
+    checkEq(cart.read(0x6800), 0x22, "N163 PRG RAM region 1 writable");
+    cart.write(0xF800, 0x41);
+    cart.write(0x6000, 0xAA);
+    cart.write(0x6800, 0x55);
+    checkEq(cart.read(0x6000), 0x11, "N163 $F800=$41 protects region 0");
+    checkEq(cart.read(0x6800), 0x55, "N163 $F800=$41 leaves region 1 writable");
+    cart.write(0xF800, 0x4E);
+    cart.write(0x6000, 0x66);
+    cart.write(0x6800, 0x77);
+    checkEq(cart.read(0x6000), 0x66, "N163 $F800=$4E allows region 0");
+    checkEq(cart.read(0x6800), 0x55, "N163 $F800=$4E protects region 1");
+    cart.write(0xF800, 0x4F);
+    cart.write(0x6000, 0x88);
+    checkEq(cart.read(0x6000), 0x66, "N163 $F800=$4F protects every region");
+    cart.write(0xF800, 0x00);
+    cart.write(0x6000, 0x88);
+    checkEq(cart.read(0x6000), 0x66, "N163 bad $F800 key protects all RAM");
+
+    // Internal 128-byte sound RAM data port and auto-increment.
+    cart.write(0xF800, 0x02);
+    cart.write(0x4800, 0xAA);
+    cart.write(0x4800, 0xBB);
+    checkEq(cart.read(0x4800), 0xBB, "N163 data port writes fixed address");
+    cart.write(0xF800, 0x83);
+    cart.write(0x4800, 0x11);
+    cart.write(0x4800, 0x22);
+    cart.write(0xF800, 0x03);
+    checkEq(cart.read(0x4800), 0x11, "N163 auto-increment writes address 3");
+    cart.write(0xF800, 0x04);
+    checkEq(cart.read(0x4800), 0x22, "N163 auto-increment writes address 4");
+    cart.write(0xF800, 0xFE);
+    cart.write(0x4800, 0xA1);
+    cart.write(0x4800, 0xA2);
+    cart.write(0x4800, 0xA3);
+    cart.write(0xF800, 0x7E);
+    checkEq(cart.read(0x4800), 0xA1, "N163 auto-increment stores at $7E");
+    cart.write(0xF800, 0x7F);
+    checkEq(cart.read(0x4800), 0xA3, "N163 auto-increment stops at $7F");
+
+    // 15-bit CPU-cycle IRQ up-counter.
+    IrqCapture capture;
+    capture.line = false;
+    cart.setIrqCallback([](void *ctx, bool asserted) {
+        static_cast<IrqCapture *>(ctx)->line = asserted;
+    }, &capture);
+    cart.write(0x5000, 0x00);
+    cart.write(0x5800, 0x80);
+    for (int i = 0; i < 10; i++) {
+        cart.fallingEdgeCommon();
+    }
+    checkEq(cart.read(0x5000), 0x0A, "N163 IRQ counter low increments per CPU cycle");
+    checkEq(cart.read(0x5800), 0x00, "N163 IRQ counter high initial low");
+    check(!capture.line, "N163 IRQ not asserted before overflow");
+    // Set 0x7FFC with enable, then reach 0x7FFF and stop.
+    cart.write(0x5000, 0xFC);
+    cart.write(0x5800, 0xFF);
+    check(!capture.line, "N163 IRQ write acknowledges pending");
+    for (int i = 0; i < 3; i++) {
+        cart.fallingEdgeCommon();
+    }
+    check(capture.line, "N163 IRQ asserts at $7FFF");
+    checkEq(cart.read(0x5000), 0xFF, "N163 stopped counter low reads $FF");
+    checkEq(cart.read(0x5800), 0x7F, "N163 stopped counter high reads $7F");
+    check(capture.line, "N163 IRQ read does not acknowledge");
+    cart.fallingEdgeCommon();
+    checkEq(cart.read(0x5000), 0xFF, "N163 counter stops at $7FFF");
+    cart.write(0x5000, 0x00);
+    check(!capture.line, "N163 write $5000 acknowledges IRQ");
+    cart.write(0x5800, 0x80);
+    checkEq(cart.read(0x5800), 0x00, "N163 write $5800 resets high byte");
+    cart.write(0x5800, 0x00);
+
+    // Expansion audio: one channel, sample advances one position per update.
+    Cartridge audioCart;
+    check(audioCart.loadData(&rom[0], rom.size()), "load mapper 19 audio test ROM");
+    audioCart.write(0xE000, 0x00); // sound running, PRG bank 0
+    audioCart.write(0xF800, 0xF8); // auto-increment at $78
+    audioCart.write(0x4800, 0x00); // low frequency
+    audioCart.write(0x4800, 0x00); // low phase
+    audioCart.write(0x4800, 0x01); // mid frequency = 0x000100
+    audioCart.write(0x4800, 0x00); // mid phase
+    audioCart.write(0x4800, 0x01); // high frequency bit0, length 256
+    audioCart.write(0x4800, 0x00); // high phase
+    audioCart.write(0x4800, 0x00); // wave address
+    audioCart.write(0x4800, 0x0F); // volume 15, one enabled channel
+    audioCart.write(0xF800, 0x80); // auto-increment at $00
+    audioCart.write(0x4800, 0xF0); // sample 0 = 0, sample 1 = 15
+    audioCart.write(0x4800, 0x00); // sample 2 = 0, sample 3 = 0
+    check(audioCart.getExpansionAudioMix() == 0.0f, "N163 quiet before channel update");
+    for (int i = 0; i < 14; i++) {
+        audioCart.fallingEdgeCommon();
+    }
+    check(audioCart.getExpansionAudioMix() == 0.0f, "N163 no update before 15 CPU cycles");
+    audioCart.fallingEdgeCommon();
+    float mix = audioCart.getExpansionAudioMix();
+    check(mix > 0.2f, "N163 channel outputs positive sample at position 1");
+    audioCart.write(0xF800, 0x7B);
+    checkEq(audioCart.read(0x4800), 0x01, "N163 phase middle byte stored back");
+    for (int i = 0; i < 15; i++) {
+        audioCart.fallingEdgeCommon();
+    }
+    mix = audioCart.getExpansionAudioMix();
+    check(mix < -0.2f, "N163 channel outputs negative sample at position 2");
+    audioCart.write(0xE000, 0x40);
+    check(audioCart.getExpansionAudioMix() == 0.0f, "N163 $E000.6 mutes expansion audio");
+    audioCart.write(0xE000, 0x00);
+
+    // CHR-RAM variant: NT and CHR share the 8 KiB RAM backing.
+    std::vector<uint8_t> ramRom = makeMappedRom(2, 0, 19, 0x10, 0);
+    Cartridge ramCart;
+    check(ramCart.loadData(&ramRom[0], ramRom.size()), "load mapper 19 with CHR RAM");
+    check(ramCart.hasChrRam(), "N163 CHR RAM configuration");
+    ramCart.write(0x8000, 0x03);
+    ramCart.writeChr(0x0123, 0x5A);
+    checkEq(ramCart.readChr(0x0123), 0x5A, "N163 CHR RAM bank writable");
+    ramCart.write(0x9000, 0x02);
+    ramCart.write(0xC000, 0x02);
+    ramCart.writeNametable(0x2050, 0x66);
+    uint8_t ntValue = 0;
+    ramCart.readNametable(0x2050, &ntValue);
+    checkEq(ntValue, 0x66, "N163 CHR-RAM nametable write/read");
+    checkEq(ramCart.readChr(0x0850), 0x66,
+            "N163 CHR-RAM nametable shares CHR RAM bank");
+}
+
 static void testMapper1Mmc1() {
     // 8 PRG banks of 16 KiB (128 KiB) and 4 CHR banks of 8 KiB (32 KiB).
     std::vector<uint8_t> rom = makeMappedRom(8, 4, 1, 0x10, 0x40);
@@ -824,6 +1053,7 @@ int main() {
     testMapper1Mmc1();
     testMapper4Mmc3();
     testMapper5Mmc5();
+    testMapper19Namco163();
     testMapper2Uxrom();
     testMapper3Cnrom();
     testMapper7Axrom();

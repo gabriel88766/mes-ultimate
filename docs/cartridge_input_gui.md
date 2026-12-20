@@ -1,6 +1,6 @@
 # Cartridge, controllers and Qt6 frontend
 
-## Cartridge (mappers 0, 1, 2, 3, 4, 5, 7)
+## Cartridge (mappers 0, 1, 2, 3, 4, 5, 7, 19)
 
 `Cartridge` in `include/cartridge.hpp` and `src/cartridge.cpp` implements a
 CPU `Bus` for the cartridge address space and exposes a `PpuBus` adapter for
@@ -11,7 +11,7 @@ Mapper numbers use the standard iNES header fields (flags 6 bits 4-7 and
 flags 7 bits 0-3). NES 2.0 extended mapper bits 8-11 are also folded into
 the mapper number, but other NES 2.0 header fields are not implemented.
 Implemented mappers are 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM),
-4 (MMC3), 5 (MMC5) and 7 (AxROM). Bank selects are masked to the physical
+4 (MMC3), 5 (MMC5), 7 (AxROM) and 19 (Namco 129/163). Bank selects are masked to the physical
 bank count, which is a power of two, so selecting bank 10 on an 8-bank ROM
 selects bank 2.
 
@@ -142,6 +142,41 @@ Mapper-7 (AxROM) behaviour:
   (single-screen lower when clear, single-screen upper when set).
 - CHR is fixed 8 KiB CHR-ROM or CHR-RAM.
 - Caveat: bus conflicts on AMROM/AOROM boards are not modelled.
+
+Mapper-19 (Namco 129/163) behaviour:
+
+- Three switchable 8 KiB PRG-ROM windows: `$E000-$E7FF` selects
+  `$8000-$9FFF`, `$E800-$EFFF` selects `$A000-$BFFF` and `$F000-$F7FF`
+  selects `$C000-$DFFF`; the last 8 KiB bank is fixed at `$E000-$FFFF`.
+  The optional 8 KiB PRG-RAM at `$6000-$7FFF` is selected as one bank.
+- `$F800-$FFFF` is both the external-RAM write-protect register and the
+  internal sound-RAM address port. External RAM writes require the upper
+  nibble to be `$4`; bits 0-3 protect the four 2 KiB regions individually.
+  The same byte's bits 0-6 set the 128-byte internal RAM address and bit 7
+  enables auto-increment on `$4800` accesses (incrementing stops at `$7F`).
+- `$4800-$4FFF` reads/writes the 128-byte internal RAM data port. This RAM
+  holds both the wavetable samples and the channel registers at `$40-$7F`.
+- CHR/NT selection is written across `$8000-$DFFF`, one 1 KiB page per
+  `$800` range. `$8000-$BFFF` selects the eight pattern-table pages;
+  `$C000-$DFFF` selects the four nametable pages. Values `$00-$DF` select
+  CHR-ROM (or CHR-RAM when the header declares no CHR-ROM); `$E0-$FF`
+  select CIRAM for pattern pages unless `$E800` bits 6/7 enable the
+  corresponding half's final 32 CHR banks. Nametable pages `$E0-$FF`
+  always select CIRAM.
+- Scanline IRQ: `$5000` and `$5800` directly access the 15-bit CPU-cycle
+  up-counter, and `$5800` bit 7 enables the IRQ. The counter increments
+  while enabled, stops at `$7FFF` and asserts the IRQ there. Writes to
+  either counter register acknowledge a pending IRQ; reads do not. Pin 22
+  reads as 0, matching commercial boards.
+- Namco 163 audio implements up to eight wavetable channels. The channel
+  registers occupy internal RAM `$40-$7F`, with `$7F` bits 4-6 selecting the
+  enabled channel count and bits 0-3 the last channel's volume. One channel
+  is updated every 15 CPU cycles. `$E000` bit 6 halts audio generation, and
+  the mixed output is added to the APU through the expansion-audio callback.
+- Caveat: only one CHR-ROM or CHR-RAM array is available from the iNES
+  header, so boards that combine both behind mapper 19 are not represented.
+  Expansion-audio loudness uses a fixed approximation near the documented
+  submapper-4/5 levels because NES 2.0 submapper fields are not interpreted.
 
 ### Bank-switch architecture
 

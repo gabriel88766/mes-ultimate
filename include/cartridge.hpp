@@ -195,6 +195,21 @@ private:
     Mmc5Pulse mmc5Pulses[2];
     uint32_t mmc5AudioCounter;
 
+    uint8_t mapper19PrgBanks[3];
+    uint8_t mapper19ChrRegs[12];
+    uint8_t mapper19ChrMode;
+    uint8_t mapper19WriteProtect;
+    uint16_t mapper19IrqCounter;
+    bool mapper19IrqEnabled;
+    bool mapper19IrqPending;
+    uint8_t mapper19SoundRam[128];
+    uint8_t mapper19SoundAddress;
+    bool mapper19SoundAutoInc;
+    bool mapper19SoundRunning;
+    uint8_t mapper19SoundCycleCounter;
+    uint8_t mapper19SoundChannelIndex;
+    int mapper19ChannelOutput[8];
+
     void resetMmc5State();
     void mapMmc5Banks();
     void mapMmc5PrgRam();
@@ -207,4 +222,19 @@ private:
     void writeMmc5Register(uint16_t address, uint8_t value);
     bool readMmc5Nametable(uint16_t address, uint8_t *value);
     bool writeMmc5Nametable(uint16_t address, uint8_t value);
+
+    void resetMapper19State();
+    void mapMapper19Banks();
+    void mapMapper19Prg();
+    void mapMapper19PrgRam();
+    void mapMapper19Chr();
+    uint8_t readMapper19Register(uint16_t address);
+    void writeMapper19Register(uint16_t address, uint8_t value);
+    uint8_t readMapper19DataPort();
+    void writeMapper19DataPort(uint8_t value);
+    bool mapper19PrgRamWritable(uint16_t address) const;
+    void clockMapper19();
+    void updateMapper19Channel();
+    bool readMapper19Nametable(uint16_t address, uint8_t *value);
+    bool writeMapper19Nametable(uint16_t address, uint8_t value);
 };

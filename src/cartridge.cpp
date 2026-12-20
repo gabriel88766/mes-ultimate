@@ -102,6 +102,7 @@ Cartridge::Cartridge() {
     irqCallback = 0;
     irqContext = 0;
     resetMmc5State();
+    resetMapper19State();
     clearBanks();
 }
 
@@ -153,6 +154,7 @@ void Cartridge::clearState() {
     irqLine = false;
     mmc3IrqEnabled = false;
     resetMmc5State();
+    resetMapper19State();
 }
 
 bool Cartridge::loadFile(const char *path) {
@@ -212,7 +214,7 @@ bool Cartridge::loadData(const uint8_t *data, size_t size) {
     }
     if (!(headerMapper == 0 || headerMapper == 1 || headerMapper == 2 ||
           headerMapper == 3 || headerMapper == 4 || headerMapper == 5 ||
-          headerMapper == 7)) {
+          headerMapper == 7 || headerMapper == 19)) {
         char buffer[80];
         snprintf(buffer, sizeof(buffer), "Unsupported mapper %d", headerMapper);
         error = buffer;
@@ -662,6 +664,8 @@ void Cartridge::updateIrqLine() {
     } else if (mapper == 5) {
         line = (mmc5IrqPending && mmc5IrqEnabled) ||
                (mmc5PcmIrqTrip && mmc5PcmIrqEnable);
+    } else if (mapper == 19) {
+        line = mapper19IrqPending && mapper19IrqEnabled;
     }
     if (line != irqLine) {
         irqLine = line;
@@ -1031,6 +1035,21 @@ void Cartridge::clockMmc5Audio() {
 }
 
 float Cartridge::getExpansionAudioMix() const {
+    if (mapper == 19) {
+        if (!mapper19SoundRunning) {
+            return 0.0f;
+        }
+        int channels = (((mapper19SoundRam[0x7F] >> 4) & 0x07) + 1);
+        int sum = 0;
+        for (int i = 8 - channels; i < 8; i++) {
+            sum += mapper19ChannelOutput[i];
+        }
+        // Normalize near the higher end of the documented N163 levels
+        // (submappers 4-5, about 16-19 dB) above the loudest APU square.
+        // The sum/average approximation is the one recommended by NESdev
+        // for smooth emulation of channel cycling.
+        return ((float)sum / (float)channels) * (1.4f / 120.0f);
+    }
     if (mapper != 5) {
         return 0.0f;
     }
@@ -1332,12 +1351,18 @@ bool Cartridge::readNametable(uint16_t address, uint8_t *value) {
     if (mapper == 5) {
         return readMmc5Nametable(address, value);
     }
+    if (mapper == 19) {
+        return readMapper19Nametable(address, value);
+    }
     return false;
 }
 
 bool Cartridge::writeNametable(uint16_t address, uint8_t value) {
     if (mapper == 5) {
         return writeMmc5Nametable(address, value);
+    }
+    if (mapper == 19) {
+        return writeMapper19Nametable(address, value);
     }
     return false;
 }
@@ -1420,7 +1445,304 @@ void Cartridge::leadingEdge() {
 void Cartridge::fallingEdge() {
     if (mapper == 5) {
         clockMmc5Audio();
+    } else if (mapper == 19) {
+        clockMapper19();
     }
+}
+
+void Cartridge::resetMapper19State() {
+    memset(mapper19PrgBanks, 0, sizeof(mapper19PrgBanks));
+    memset(mapper19ChrRegs, 0, sizeof(mapper19ChrRegs));
+    mapper19ChrMode = 0;
+    mapper19WriteProtect = 0;
+    mapper19IrqCounter = 0;
+    mapper19IrqEnabled = false;
+    mapper19IrqPending = false;
+    memset(mapper19SoundRam, 0, sizeof(mapper19SoundRam));
+    mapper19SoundAddress = 0;
+    mapper19SoundAutoInc = false;
+    mapper19SoundRunning = true;
+    mapper19SoundCycleCounter = 0;
+    mapper19SoundChannelIndex = 0;
+    for (int i = 0; i < 8; i++) {
+        mapper19ChannelOutput[i] = 0;
+    }
+}
+
+void Cartridge::mapMapper19PrgRam() {
+    if (prgRam.size() >= PRG_WINDOW_SIZE) {
+        // Writes are filtered per 2 KiB region in Cartridge::write().
+        setPrgWindow(0, &prgRam[0], 0);
+    } else {
+        setPrgWindow(0, 0, 0);
+    }
+}
+
+void Cartridge::mapMapper19Prg() {
+    int romBanks = (int)(prgRom.size() / PRG_WINDOW_SIZE);
+    if (romBanks <= 0) {
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        int bank = maskBank(mapper19PrgBanks[i] & 0x3F, romBanks);
+        setPrgWindow(1 + i, &prgRom[(size_t)bank * PRG_WINDOW_SIZE], 0);
+    }
+    int lastBank = romBanks - 1;
+    setPrgWindow(4, &prgRom[(size_t)lastBank * PRG_WINDOW_SIZE], 0);
+    mapMapper19PrgRam();
+}
+
+void Cartridge::mapMapper19Chr() {
+    if (mapper != 19) {
+        return;
+    }
+    for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+        setChrWindow(i, 0, 0);
+    }
+    const uint8_t *readBase = 0;
+    uint8_t *writeBase = 0;
+    int size = 0;
+    if (chrRamEnabled) {
+        if (chrRam.empty()) {
+            return;
+        }
+        readBase = &chrRam[0];
+        writeBase = &chrRam[0];
+        size = (int)chrRam.size();
+    } else {
+        if (chrRom.empty()) {
+            return;
+        }
+        readBase = &chrRom[0];
+        size = (int)chrRom.size();
+    }
+    int bankCount = size / CHR_WINDOW_SIZE;
+    if (bankCount <= 0) {
+        return;
+    }
+    for (int slot = 0; slot < CHR_WINDOW_COUNT; slot++) {
+        uint8_t value = mapper19ChrRegs[slot];
+        bool chrModeSet = (slot < 4) ? ((mapper19ChrMode & 0x40) != 0)
+                                     : ((mapper19ChrMode & 0x80) != 0);
+        if (value >= 0xE0 && !chrModeSet) {
+            // Pattern fetch reads CIRAM; handled in readChr()/writeChr().
+            continue;
+        }
+        int bank = maskBank(value, bankCount);
+        size_t offset = (size_t)bank * CHR_WINDOW_SIZE;
+        if (offset + CHR_WINDOW_SIZE <= (size_t)size) {
+            setChrWindow(slot, readBase + offset,
+                         writeBase != 0 ? writeBase + offset : 0);
+        }
+    }
+}
+
+void Cartridge::mapMapper19Banks() {
+    mapMapper19Prg();
+    mapMapper19Chr();
+}
+
+bool Cartridge::mapper19PrgRamWritable(uint16_t address) const {
+    if ((mapper19WriteProtect & 0xF0) != 0x40) {
+        return false;
+    }
+    int region = (int)((address - 0x6000) >> 11) & 3;
+    return (mapper19WriteProtect & (1 << region)) == 0;
+}
+
+uint8_t Cartridge::readMapper19DataPort() {
+    uint8_t value = mapper19SoundRam[mapper19SoundAddress & 0x7F];
+    if (mapper19SoundAutoInc && mapper19SoundAddress < 0x7F) {
+        mapper19SoundAddress++;
+    }
+    return value;
+}
+
+void Cartridge::writeMapper19DataPort(uint8_t value) {
+    mapper19SoundRam[mapper19SoundAddress & 0x7F] = value;
+    if (mapper19SoundAutoInc && mapper19SoundAddress < 0x7F) {
+        mapper19SoundAddress++;
+    }
+}
+
+uint8_t Cartridge::readMapper19Register(uint16_t address) {
+    uint16_t reg = (uint16_t)(address & 0xF800);
+    if (reg == 0x4800) {
+        return readMapper19DataPort();
+    }
+    if (reg == 0x5000) {
+        return (uint8_t)(mapper19IrqCounter & 0xFF);
+    }
+    if (reg == 0x5800) {
+        // Bit 7 is pin 22; commercial boards tie it low.
+        return (uint8_t)((mapper19IrqCounter >> 8) & 0x7F);
+    }
+    return 0;
+}
+
+void Cartridge::writeMapper19Register(uint16_t address, uint8_t value) {
+    uint16_t reg = (uint16_t)(address & 0xF800);
+    if (reg == 0x4800) {
+        writeMapper19DataPort(value);
+        return;
+    }
+    if (reg == 0x5000) {
+        mapper19IrqCounter = (uint16_t)((mapper19IrqCounter & 0x7F00) | value);
+        mapper19IrqPending = false;
+        updateIrqLine();
+        return;
+    }
+    if (reg == 0x5800) {
+        mapper19IrqCounter = (uint16_t)((mapper19IrqCounter & 0x00FF) |
+                                        ((uint16_t)(value & 0x7F) << 8));
+        mapper19IrqEnabled = (value & 0x80) != 0;
+        mapper19IrqPending = false;
+        updateIrqLine();
+        return;
+    }
+    if (address >= 0x8000 && address <= 0xDFFF) {
+        int index = (int)((address - 0x8000) >> 11);
+        if (index >= 0 && index < 12) {
+            mapper19ChrRegs[index] = value;
+            mapMapper19Chr();
+        }
+        return;
+    }
+    if (reg == 0xE000) {
+        mapper19PrgBanks[0] = (uint8_t)(value & 0x3F);
+        mapper19SoundRunning = (value & 0x40) == 0;
+        mapMapper19Prg();
+        return;
+    }
+    if (reg == 0xE800) {
+        mapper19PrgBanks[1] = (uint8_t)(value & 0x3F);
+        mapper19ChrMode = (uint8_t)(value & 0xC0);
+        mapMapper19Prg();
+        mapMapper19Chr();
+        return;
+    }
+    if (reg == 0xF000) {
+        mapper19PrgBanks[2] = (uint8_t)(value & 0x3F);
+        mapMapper19Prg();
+        return;
+    }
+    if (reg == 0xF800) {
+        mapper19WriteProtect = value;
+        mapper19SoundAddress = (uint8_t)(value & 0x7F);
+        mapper19SoundAutoInc = (value & 0x80) != 0;
+        return;
+    }
+}
+
+void Cartridge::updateMapper19Channel() {
+    int channels = (((mapper19SoundRam[0x7F] >> 4) & 0x07) + 1);
+    if (mapper19SoundChannelIndex >= channels) {
+        mapper19SoundChannelIndex = 0;
+    }
+    int channel = 7 - mapper19SoundChannelIndex;
+    int base = 0x40 + channel * 8;
+    uint32_t phase = ((uint32_t)mapper19SoundRam[base + 5] << 16) |
+                     ((uint32_t)mapper19SoundRam[base + 3] << 8) |
+                     (uint32_t)mapper19SoundRam[base + 1];
+    uint32_t freq = (uint32_t)((mapper19SoundRam[base + 4] & 0x03) << 16) |
+                    ((uint32_t)mapper19SoundRam[base + 2] << 8) |
+                    (uint32_t)mapper19SoundRam[base + 0];
+    uint32_t length = 256u - (uint32_t)(mapper19SoundRam[base + 4] & 0xFC);
+    if (length == 0) {
+        length = 256;
+    }
+    phase = (phase + freq) % (length << 16);
+    int samplePosition = (int)(((phase >> 16) + mapper19SoundRam[base + 6]) & 0xFF);
+    uint8_t sampleByte = mapper19SoundRam[samplePosition >> 1];
+    int sample = (sampleByte >> ((samplePosition & 1) * 4)) & 0x0F;
+    int volume = mapper19SoundRam[base + 7] & 0x0F;
+    mapper19ChannelOutput[channel] = (sample - 8) * volume;
+    mapper19SoundRam[base + 1] = (uint8_t)(phase & 0xFF);
+    mapper19SoundRam[base + 3] = (uint8_t)((phase >> 8) & 0xFF);
+    mapper19SoundRam[base + 5] = (uint8_t)((phase >> 16) & 0xFF);
+    mapper19SoundChannelIndex++;
+    if (mapper19SoundChannelIndex >= channels) {
+        mapper19SoundChannelIndex = 0;
+    }
+}
+
+void Cartridge::clockMapper19() {
+    // 15-bit CPU-cycle IRQ counter.
+    if (mapper19IrqEnabled && mapper19IrqCounter < 0x7FFF) {
+        mapper19IrqCounter++;
+        if (mapper19IrqCounter == 0x7FFF) {
+            mapper19IrqPending = true;
+            updateIrqLine();
+        }
+    }
+    // Sound channels are time-multiplexed: one channel every 15 CPU cycles.
+    if (mapper19SoundRunning) {
+        mapper19SoundCycleCounter++;
+        if (mapper19SoundCycleCounter >= 15) {
+            mapper19SoundCycleCounter = 0;
+            updateMapper19Channel();
+        }
+    }
+}
+
+bool Cartridge::readMapper19Nametable(uint16_t address, uint8_t *value) {
+    uint16_t offset = (uint16_t)(address & 0x0FFF);
+    int page = (offset >> 10) & 3;
+    uint8_t reg = mapper19ChrRegs[8 + page];
+    uint16_t low = (uint16_t)(offset & 0x03FF);
+    if (reg >= 0xE0) {
+        if (ppu != 0) {
+            *value = ppu->readCiram((uint16_t)((reg & 0x01) * 0x0400 + low));
+        } else {
+            *value = 0;
+        }
+        return true;
+    }
+    const uint8_t *base = 0;
+    int size = 0;
+    if (chrRamEnabled) {
+        if (!chrRam.empty()) {
+            base = &chrRam[0];
+            size = (int)chrRam.size();
+        }
+    } else if (!chrRom.empty()) {
+        base = &chrRom[0];
+        size = (int)chrRom.size();
+    }
+    int bankCount = size / CHR_WINDOW_SIZE;
+    if (base == 0 || bankCount <= 0) {
+        *value = 0;
+        return true;
+    }
+    int bank = maskBank(reg, bankCount);
+    size_t index = (size_t)bank * CHR_WINDOW_SIZE + low;
+    *value = index < (size_t)size ? base[index] : 0;
+    return true;
+}
+
+bool Cartridge::writeMapper19Nametable(uint16_t address, uint8_t value) {
+    uint16_t offset = (uint16_t)(address & 0x0FFF);
+    int page = (offset >> 10) & 3;
+    uint8_t reg = mapper19ChrRegs[8 + page];
+    uint16_t low = (uint16_t)(offset & 0x03FF);
+    if (reg >= 0xE0) {
+        if (ppu != 0) {
+            ppu->writeCiram((uint16_t)((reg & 0x01) * 0x0400 + low), value);
+        }
+        return true;
+    }
+    if (chrRamEnabled && !chrRam.empty()) {
+        int bankCount = (int)(chrRam.size() / CHR_WINDOW_SIZE);
+        if (bankCount <= 0) {
+            return true;
+        }
+        int bank = maskBank(reg, bankCount);
+        size_t index = (size_t)bank * CHR_WINDOW_SIZE + low;
+        if (index < chrRam.size()) {
+            chrRam[index] = value;
+        }
+    }
+    return true;
 }
 
 void Cartridge::initializeMapper() {
@@ -1446,6 +1768,7 @@ void Cartridge::initializeMapper() {
     mmc3PrgRamWriteProtect = false;
     irqLine = false;
     resetMmc5State();
+    resetMapper19State();
     switch (mapper) {
     case 0:
         mapNromBanks();
@@ -1464,6 +1787,9 @@ void Cartridge::initializeMapper() {
         break;
     case 5:
         mapMmc5Banks();
+        break;
+    case 19:
+        mapMapper19Banks();
         break;
     case 7:
         mapAxromBanks();
@@ -1553,6 +1879,9 @@ void Cartridge::mapperWrite(uint16_t address, uint8_t value, bool consecutive) {
     case 5:
         writeMmc5Register(address, value);
         break;
+    case 19:
+        writeMapper19Register(address, value);
+        break;
     case 7:
         axromLatch = value;
         mapAxromBanks();
@@ -1568,6 +1897,9 @@ uint8_t Cartridge::read(uint16_t address) {
     }
     if (mapper == 5 && address >= 0x5000 && address < 0x6000) {
         return readMmc5Register(address);
+    }
+    if (mapper == 19 && address >= 0x4800 && address < 0x6000) {
+        return readMapper19Register(address);
     }
     if (address < PRG_BASE) {
         return 0;
@@ -1600,10 +1932,19 @@ void Cartridge::write(uint16_t address, uint8_t value) {
     if (address >= 0x4020 && address < PRG_BASE) {
         if (mapper == 5) {
             writeMmc5Register(address, value);
+        } else if (mapper == 19) {
+            writeMapper19Register(address, value);
         }
         return;
     }
     if (address < PRG_BASE) {
+        return;
+    }
+    if (mapper == 19 && address < 0x8000) {
+        if (mapper19PrgRamWritable(address) &&
+            (size_t)(address - 0x6000) < prgRam.size()) {
+            prgRam[address - 0x6000] = value;
+        }
         return;
     }
     bool consecutive = false;
@@ -1642,6 +1983,17 @@ uint8_t Cartridge::readChr(uint16_t address) const {
         return 0;
     }
     int window = (int)((address & 0x1FFF) >> 10);
+    if (mapper == 19) {
+        uint8_t reg = mapper19ChrRegs[window];
+        bool chrModeSet = (window < 4) ? ((mapper19ChrMode & 0x40) != 0)
+                                       : ((mapper19ChrMode & 0x80) != 0);
+        if (reg >= 0xE0 && !chrModeSet) {
+            if (ppu != 0) {
+                return ppu->readCiram((uint16_t)((reg & 0x01) * 0x0400 + (address & 0x03FF)));
+            }
+            return 0;
+        }
+    }
     const uint8_t *ptr = chrWindows[window].readPtr;
     if (ptr == 0) {
         return 0;
@@ -1654,6 +2006,17 @@ void Cartridge::writeChr(uint16_t address, uint8_t value) {
         return;
     }
     int window = (int)((address & 0x1FFF) >> 10);
+    if (mapper == 19) {
+        uint8_t reg = mapper19ChrRegs[window];
+        bool chrModeSet = (window < 4) ? ((mapper19ChrMode & 0x40) != 0)
+                                       : ((mapper19ChrMode & 0x80) != 0);
+        if (reg >= 0xE0 && !chrModeSet) {
+            if (ppu != 0) {
+                ppu->writeCiram((uint16_t)((reg & 0x01) * 0x0400 + (address & 0x03FF)), value);
+            }
+            return;
+        }
+    }
     uint8_t *ptr = chrWindows[window].writePtr;
     if (ptr != 0) {
         ptr[address & 0x03FF] = value;

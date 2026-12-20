@@ -112,7 +112,10 @@ Cartridge expansion audio is added to the mixer output through
 `ApuNes::tndMixValue()` expose the same lookup curves to mappers such as the
 MMC5 that mix APU-style pulse/PCM channels. The callback is evaluated once
 per CPU cycle together with the APU channels, so expansion audio follows the
-same resampling and filtering path.
+same resampling and filtering path. The Namco 163 uses the NESdev-recommended
+sum/average approximation for its time-multiplexed channels, with a fixed gain
+near the documented 16-19 dB (submapper 4-5) levels relative to an APU
+square, since NES 2.0 submapper bits are not interpreted.
 
 ## Audio output pipeline
 
