@@ -10,6 +10,8 @@
 
 class Cartridge;
 
+class Cpu6502;
+
 class CartridgePpuPort : public PpuBus {
 public:
     CartridgePpuPort();
@@ -34,6 +36,7 @@ public:
     bool hasPrgRam() const;
     PpuBus *getPpuBus();
     void setPpu(PpuNes *newPpu);
+    void setCpu(Cpu6502 *newCpu);
 
     uint8_t read(uint16_t address);
     void write(uint16_t address, uint8_t value);
@@ -69,10 +72,20 @@ private:
     PpuMirroring mirroring;
     std::string error;
     PpuNes *ppu;
+    Cpu6502 *cpu;
 
     int prgBank16;
     int chrBank8;
     uint8_t axromLatch;
+
+    uint8_t mmc1Shift;
+    int mmc1ShiftCount;
+    uint8_t mmc1Control;
+    uint8_t mmc1ChrBank0;
+    uint8_t mmc1ChrBank1;
+    uint8_t mmc1PrgBank;
+    bool lastWriteValid;
+    uint64_t lastWriteCycle;
 
     void clearState();
     void clearBanks();
@@ -84,8 +97,12 @@ private:
     void mapChrWindowsForBank(int bank8);
     void updateMirroring();
     void initializeMapper();
-    void mapperWrite(uint16_t address, uint8_t value);
+    void mapperWrite(uint16_t address, uint8_t value, bool consecutive);
     void mapUxromBanks();
     void mapCnromBanks();
     void mapAxromBanks();
+    void mapMmc1Banks();
+    void mapMmc1Chr();
+    void resetMmc1Shift();
+    void applyMmc1Control();
 };

@@ -1,13 +1,19 @@
 # Cartridge, controllers and Qt6 frontend
 
-## NROM (mapper 0) cartridge
+## Cartridge (mappers 0, 1, 2, 3, 7)
 
 `Cartridge` in `include/cartridge.hpp` and `src/cartridge.cpp` implements a
 CPU `Bus` for the cartridge address space and exposes a `PpuBus` adapter for
 pattern/CHR memory. It loads iNES files with `loadFile()` or in-memory iNES
 images with `loadData()`.
 
-Supported mapper-0 behaviour:
+Mapper numbers use the standard iNES header fields (flags 6 bits 4-7 and
+flags 7 bits 0-3). Implemented mappers are 0 (NROM), 1 (MMC1), 2 (UxROM),
+3 (CNROM) and 7 (AxROM). Bank selects are masked to the physical bank count,
+which is a power of two, so selecting bank 10 on an 8-bank ROM selects
+bank 2.
+
+NROM (mapper 0) behaviour:
 
 - 16 KiB PRG-ROM (NROM-128): mirrored at `$8000-$BFFF` and `$C000-$FFFF`.
 - 32 KiB PRG-ROM (NROM-256): first 16 KiB at `$8000-$BFFF`, last 16 KiB at
@@ -24,6 +30,48 @@ Supported mapper-0 behaviour:
   files. `getError()` reports the reason.
 
 Writes to PRG-ROM and CHR-ROM are ignored; PRG-RAM and CHR-RAM are writable.
+
+Mapper-1 (MMC1) behaviour:
+
+- Serial register at `$8000-$FFFF`: five writes with bit 7 clear shift in
+  bits LSB first; the fifth write commits to the register selected by
+  address bits 14-13 (control `$8000`, CHR bank 0 `$A000`, CHR bank 1
+  `$C000`, PRG bank `$E000`). A write with bit 7 set resets the shift
+  register and forces control bits 2-3 to 3 (PRG mode 3, fixed last bank),
+  leaving mirroring and CHR mode unchanged. Writes to the shift register on
+  consecutive CPU cycles after the first are ignored, except bit-7 resets.
+- Control register: bits 0-1 select single-screen lower, single-screen
+  upper, horizontal or vertical nametable mirroring; bits 2-3 select PRG
+  mode (0/1: 32 KiB switch with bit 0 ignored, 2: fixed first 16 KiB plus
+  switched `$C000`, 3: switched `$8000` plus fixed last 16 KiB); bit 4
+  selects 4 KiB CHR banks (two independent registers) versus 8 KiB CHR
+  banks (CHR bank 0 selects, low bit ignored).
+- Power-up state uses control `$0C`: PRG mode 3 with bank 0 at `$8000` and
+  the last bank fixed at `$C000`, single-screen lower mirroring, 8 KiB CHR
+  mode.
+- 512 KiB PRG-ROM boards use CHR bank 0 bit 4 as an outer 256 KiB PRG bank
+  select, applying to both switched and fixed PRG windows.
+
+Mapper-2 (UxROM) behaviour:
+
+- 16 KiB switchable PRG bank at `$8000-$BFFF` and fixed last 16 KiB bank at
+  `$C000-$FFFF`; writes to `$8000-$FFFF` select the switchable bank.
+- CHR is fixed 8 KiB CHR-ROM or CHR-RAM; 8 KiB PRG-RAM at `$6000-$7FFF`.
+
+Mapper-3 (CNROM) behaviour:
+
+- 32 KiB PRG-ROM fixed at `$8000-$FFFF`; writes to `$8000-$FFFF` select an
+  8 KiB CHR-ROM bank.
+- Caveat: bus conflicts on CNROM boards are not modelled; the written value
+  is used directly as the bank number.
+
+Mapper-7 (AxROM) behaviour:
+
+- 32 KiB switchable PRG-ROM bank at `$8000-$FFFF`; writes to `$8000-$FFFF`
+  select the bank from bits 0-3 and nametable arrangement from bit 4
+  (single-screen lower when clear, single-screen upper when set).
+- CHR is fixed 8 KiB CHR-ROM or CHR-RAM.
+- Caveat: bus conflicts on AMROM/AOROM boards are not modelled.
 
 ### Bank-switch architecture
 
@@ -45,6 +93,8 @@ either ROM or RAM. This matches the bank granularities needed by MMC3
 (8 KiB PRG, 1 KiB CHR, 8 KiB PRG-RAM) and MMC5 (8 KiB PRG windows for its
 32/16/8 KiB modes, 1 KiB CHR windows for its 8/4/2/1 KiB modes, and banked
 PRG-RAM), so multi-bank switches during a frame remain pointer updates.
+Mapper implementations also avoid branching in the per-access read/write
+paths.
 
 ## Standard controllers
 

@@ -210,6 +210,110 @@ static void testMapper7Axrom() {
     checkEq(cart.read(0x8000), 0x70, "AxROM masked bank 10&3 selects 2");
 }
 
+static void mmc1Write(Cartridge &cart, uint16_t address, uint8_t value) {
+    for (int bit = 0; bit < 5; bit++) {
+        cart.write(address, (uint8_t)(((value >> bit) & 1)));
+    }
+}
+
+static void testMapper1Mmc1() {
+    // 8 PRG banks of 16 KiB (128 KiB) and 4 CHR banks of 8 KiB (32 KiB).
+    std::vector<uint8_t> rom = makeMappedRom(8, 4, 1, 0x10, 0x40);
+    Cartridge cart;
+    check(cart.loadData(&rom[0], rom.size()), "load mapper 1 MMC1");
+    checkEq(cart.getMapper(), 1, "mapper 1 number");
+    check(cart.hasChrRam() == false, "MMC1 uses CHR ROM");
+    check(cart.getMirroring() == PPU_MIRROR_SINGLE_LOWER,
+          "MMC1 powers up with single-screen lower mirroring");
+    checkEq(cart.read(0x8000), 0x10, "MMC1 power-up $8000 bank 0");
+    checkEq(cart.read(0xC000), 0x80, "MMC1 power-up fixed last bank at $C000");
+    checkEq(cart.read(0xE000), 0x88, "MMC1 power-up fixed last bank at $E000");
+
+    // PRG bank register lives at $E000-$FFFF (bits 14-13 = 3).
+    mmc1Write(cart, 0xE000, 3);
+    checkEq(cart.read(0x8000), 0x40, "MMC1 PRG bank 3 at $8000");
+    checkEq(cart.read(0xA000), 0x48, "MMC1 PRG bank 3 second half");
+    checkEq(cart.read(0xC000), 0x80, "MMC1 fixed last bank unchanged");
+
+    // CHR bank 0 at $A000-$BFFF. In 8 KiB mode bit 0 is ignored.
+    mmc1Write(cart, 0xA000, 2);
+    checkEq(cart.readChr(0x0000), 0x48, "MMC1 CHR 8K bank 1 from register value 2");
+    checkEq(cart.readChr(0x1FFF), 0x4F, "MMC1 CHR 8K bank 1 last 1K");
+    mmc1Write(cart, 0xA000, 7);
+    checkEq(cart.readChr(0x0000), 0x58, "MMC1 CHR out-of-range bank masked to 3");
+
+    // Control register at $8000-$9FFF: mode 3 PRG, 4 KiB CHR, horizontal mirroring.
+    mmc1Write(cart, 0x8000, 0x1E);
+    check(cart.getMirroring() == PPU_MIRROR_HORIZONTAL,
+          "MMC1 control mode 2 horizontal mirroring");
+    mmc1Write(cart, 0xA000, 1);
+    mmc1Write(cart, 0xC000, 3);
+    checkEq(cart.readChr(0x0000), 0x44, "MMC1 4K CHR bank 0 = 1 at $0000");
+    checkEq(cart.readChr(0x0FFF), 0x47, "MMC1 4K CHR bank 0 last 1K");
+    checkEq(cart.readChr(0x1000), 0x4C, "MMC1 4K CHR bank 1 = 3 at $1000");
+    checkEq(cart.readChr(0x1FFF), 0x4F, "MMC1 4K CHR bank 1 last 1K");
+
+    mmc1Write(cart, 0x8000, 0x0D);
+    check(cart.getMirroring() == PPU_MIRROR_SINGLE_UPPER,
+          "MMC1 control mode 1 upper single-screen mirroring");
+    mmc1Write(cart, 0x8000, 0x0E);
+    check(cart.getMirroring() == PPU_MIRROR_HORIZONTAL,
+          "MMC1 control mode 2 horizontal mirroring");
+    mmc1Write(cart, 0x8000, 0x0F);
+    check(cart.getMirroring() == PPU_MIRROR_VERTICAL,
+          "MMC1 control mode 3 vertical mirroring");
+    mmc1Write(cart, 0x8000, 0x0C);
+    check(cart.getMirroring() == PPU_MIRROR_SINGLE_LOWER,
+          "MMC1 control mode 0 lower single-screen mirroring");
+
+    // PRG mode 2 fixes the first bank at $8000 and switches $C000.
+    mmc1Write(cart, 0xE000, 2);
+    mmc1Write(cart, 0x8000, 0x08);
+    checkEq(cart.read(0x8000), 0x10, "MMC1 PRG mode 2 fixed first bank");
+    checkEq(cart.read(0xC000), 0x30, "MMC1 PRG mode 2 switch bank 2 at $C000");
+    checkEq(cart.readChr(0x0000), 0x40, "MMC1 CHR remains 8K mode bank 0");
+
+    // PRG mode 0 switches a 32 KiB bank (low bit ignored).
+    mmc1Write(cart, 0xE000, 3);
+    mmc1Write(cart, 0x8000, 0x00);
+    checkEq(cart.read(0x8000), 0x30, "MMC1 PRG mode 0 ignores low bank bit (bank 2)");
+    checkEq(cart.read(0xC000), 0x40, "MMC1 PRG mode 0 second 16K is bank 3");
+
+    // Reset write: bit 7 set resets the shift register and forces PRG mode 3
+    // without changing mirroring or CHR mode.
+    mmc1Write(cart, 0x8000, 0x1E);
+    cart.write(0xE000, 0x80);
+    checkEq(cart.read(0x8000), 0x40, "MMC1 reset keeps PRG bank 3 at $8000");
+    checkEq(cart.read(0xC000), 0x80, "MMC1 reset fixes last bank at $C000");
+    check(cart.getMirroring() == PPU_MIRROR_HORIZONTAL,
+          "MMC1 reset keeps mirroring");
+    checkEq(cart.readChr(0x0000), 0x44, "MMC1 reset keeps 4K CHR mapping");
+
+    // Serial register loads bit 0 first; partial writes do not apply until fifth.
+    cart.write(0xE000, 0x80);
+    cart.write(0xE000, 1);
+    cart.write(0xE000, 0);
+    cart.write(0xE000, 0);
+    cart.write(0xE000, 0);
+    checkEq(cart.read(0x8000), 0x40, "MMC1 unterminated shift register keeps prior bank");
+    cart.write(0xE000, 0);
+    checkEq(cart.read(0x8000), 0x20, "MMC1 bank 1 loaded after fifth write");
+
+    cart.write(0x6000, 0x77);
+    checkEq(cart.read(0x6000), 0x77, "MMC1 PRG RAM write/read");
+    cart.writeChr(0x0000, 0x99);
+    checkEq(cart.readChr(0x0000), 0x44, "MMC1 CHR ROM writes ignored");
+}
+
+static void testMapper4UnsupportedPlaceholder() {
+    // Mapper 4 is added in a separate step; keep rejection test meaningful
+    // with a mapper that task 5 does not implement.
+    std::vector<uint8_t> rom = makeMappedRom(2, 1, 9, 0x10, 0x20);
+    Cartridge cart;
+    check(!cart.loadData(&rom[0], rom.size()), "reject unsupported mapper 9");
+    check(strstr(cart.getError(), "mapper") != 0, "unsupported mapper error reported");
+}
+
 static void testTrainerAndErrors() {
     std::vector<uint8_t> rom = makeNesRom(1, 1, 0x04, 0x00, 0x40, 0x50);
     Cartridge cart;
@@ -224,14 +328,14 @@ static void testTrainerAndErrors() {
     check(!badCart.loadData(&bad[0], bad.size()), "reject bad magic");
     check(!badCart.isLoaded(), "bad magic not loaded");
 
-    std::vector<uint8_t> hmapper = makeNesRom(1, 1, 0x10, 0x00, 0x10, 0x20);
+    std::vector<uint8_t> hmapper = makeNesRom(1, 1, 0x90, 0x00, 0x10, 0x20);
     Cartridge mapperCart;
-    check(!mapperCart.loadData(&hmapper[0], hmapper.size()), "reject mapper 1");
+    check(!mapperCart.loadData(&hmapper[0], hmapper.size()), "reject unsupported mapper 9 low nibble");
     check(strstr(mapperCart.getError(), "mapper") != 0, "mapper error reported");
 
-    std::vector<uint8_t> highMapper = makeNesRom(1, 1, 0x00, 0x40, 0x10, 0x20);
+    std::vector<uint8_t> highMapper = makeNesRom(1, 1, 0x00, 0x80, 0x10, 0x20);
     Cartridge highCart;
-    check(!highCart.loadData(&highMapper[0], highMapper.size()), "reject mapper 4 from upper nibble");
+    check(!highCart.loadData(&highMapper[0], highMapper.size()), "reject unsupported mapper 8 from upper nibble");
 
     std::vector<uint8_t> truncated = makeNesRom(1, 1, 0x00, 0x00, 0x10, 0x20);
     truncated.pop_back();
@@ -291,6 +395,8 @@ static void testControllerReads() {
 int main() {
     testNrom128AndMirroring();
     testNrom256MirroringAndChrRam();
+    testMapper1Mmc1();
+    testMapper4UnsupportedPlaceholder();
     testMapper2Uxrom();
     testMapper3Cnrom();
     testMapper7Axrom();
