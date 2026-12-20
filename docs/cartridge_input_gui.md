@@ -1,6 +1,6 @@
 # Cartridge, controllers and Qt6 frontend
 
-## Cartridge (mappers 0, 1, 2, 3, 7)
+## Cartridge (mappers 0, 1, 2, 3, 4, 7)
 
 `Cartridge` in `include/cartridge.hpp` and `src/cartridge.cpp` implements a
 CPU `Bus` for the cartridge address space and exposes a `PpuBus` adapter for
@@ -9,7 +9,7 @@ images with `loadData()`.
 
 Mapper numbers use the standard iNES header fields (flags 6 bits 4-7 and
 flags 7 bits 0-3). Implemented mappers are 0 (NROM), 1 (MMC1), 2 (UxROM),
-3 (CNROM) and 7 (AxROM). Bank selects are masked to the physical bank count,
+3 (CNROM), 4 (MMC3) and 7 (AxROM). Bank selects are masked to the physical bank count,
 which is a power of two, so selecting bank 10 on an 8-bank ROM selects
 bank 2.
 
@@ -64,6 +64,37 @@ Mapper-3 (CNROM) behaviour:
   8 KiB CHR-ROM bank.
 - Caveat: bus conflicts on CNROM boards are not modelled; the written value
   is used directly as the bank number.
+
+Mapper-4 (MMC3) behaviour:
+
+- Registers occupy even/odd address pairs in `$8000-$FFFF` (CPU A0 selects
+  low/high). `$8000` even selects the bank register (bits 0-2), PRG mode
+  (bit 6) and CHR A12 inversion (bit 7); `$8001` odd writes the selected
+  register R0-R7. `$A000` even sets nametable arrangement (bit 0: 0
+  horizontal, 1 vertical). `$A001` odd controls PRG-RAM enable (bit 7) and
+  write protect (bit 6).
+- PRG: R6 selects the 8 KiB bank mapped at `$8000` (or `$C000` when bit 6
+  is set); R7 selects the 8 KiB bank at `$A000`; the second-last 8 KiB bank
+  fills whichever of `$8000`/`$C000` is not selected by R6; the last 8 KiB
+  bank is fixed at `$E000`. R6/R7 are 6-bit values; out-of-range selects
+  wrap by bank masking.
+- CHR: R0/R1 select 2 KiB banks (low register bit ignored) and R2-R5 select
+  1 KiB banks. Bit 7 of `$8000` swaps the 2 KiB pair at `$0000-$0FFF` with
+  the four 1 KiB banks at `$1000-$1FFF`. Both CHR-ROM and 8 KiB CHR-RAM are
+  supported.
+- Scanline IRQ: `$C000` even sets the reload value; `$C001` odd clears the
+  counter and requests a reload; `$E000` even disables and acknowledges the
+  IRQ; `$E001` odd enables it. The counter clocks on a rising edge of
+  filtered PPU A12 after A12 has remained low for at least three CPU clock
+  cycles (nine PPU dots NTSC, 9.6 PAL); PPU `$2007`/`$2006` accesses and
+  normal pattern/nametable fetches are observed. The implementation models
+  the common Sharp MMC3B/C "normal" behaviour: reloading with value 0
+  triggers an IRQ on every filtered clock. IRQ output is level-asserted and
+  combined with the APU IRQ in the frontend.
+- Caveat: MMC3 IRQ A12 timing is modelled at PPU fetch/dot granularity
+  rather than sub-dot M2 filter timing, and the MMC3A/NEC alternate
+  counter-zero behaviour and `$C001` consecutive-scanline glitch are not
+  selected (plain mapper 4 uses normal behaviour).
 
 Mapper-7 (AxROM) behaviour:
 

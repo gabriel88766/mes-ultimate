@@ -216,6 +216,190 @@ static void mmc1Write(Cartridge &cart, uint16_t address, uint8_t value) {
     }
 }
 
+struct IrqCapture {
+    bool line;
+};
+
+static void testMapper4Mmc3() {
+    // 128 KiB PRG (16 8 KiB banks), 32 KiB CHR (32 1 KiB banks).
+    std::vector<uint8_t> rom = makeMappedRom(8, 4, 4, 0x10, 0x40);
+    Cartridge cart;
+    check(cart.loadData(&rom[0], rom.size()), "load mapper 4 MMC3");
+    checkEq(cart.getMapper(), 4, "mapper 4 number");
+    check(cart.hasChrRam() == false, "MMC3 uses CHR ROM");
+    check(cart.getMirroring() == PPU_MIRROR_VERTICAL,
+          "MMC3 powers up with iNES header mirroring");
+
+    // Power-up PRG mapping: R6 at $8000, R7 at $A000, second-last and last
+    // 8 KiB banks fixed at $C000 and $E000.
+    checkEq(cart.read(0x8000), 0x10, "MMC3 power-up R6 bank 0");
+    checkEq(cart.read(0xA000), 0x10, "MMC3 power-up R7 bank 0");
+    checkEq(cart.read(0xC000), 0x80, "MMC3 power-up second-last bank at $C000");
+    checkEq(cart.read(0xE000), 0x88, "MMC3 power-up last bank at $E000");
+
+    // Bank select at even $8000; bank data at odd $8001.
+    cart.write(0x8000, 6);
+    cart.write(0x8001, 2);
+    checkEq(cart.read(0x8000), 0x20, "MMC3 R6=2 maps bank 2 at $8000");
+    cart.write(0x8000, 7);
+    cart.write(0x8001, 3);
+    checkEq(cart.read(0xA000), 0x28, "MMC3 R7=3 maps bank 3 at $A000");
+
+    // Selected bank numbers beyond physical 16 banks are masked (18 & 15 = 2).
+    cart.write(0x8000, 6);
+    cart.write(0x8001, 18);
+    checkEq(cart.read(0x8000), 0x20, "MMC3 R6=18 masked to bank 2");
+    // Top two bits of R6/R7 are ignored by the MMC3 (0x42 & 0x3F = 2).
+    cart.write(0x8001, 0x42);
+    checkEq(cart.read(0x8000), 0x20, "MMC3 R6 ignores top two bits");
+    cart.write(0x8001, 4);
+    checkEq(cart.read(0x8000), 0x30, "MMC3 R6=4 maps bank 4");
+
+    // Bit 6 of $8000 swaps $8000 and $C000 windows, leaving $A000/$E000.
+    cart.write(0x8000, 0x46);
+    checkEq(cart.read(0x8000), 0x80, "MMC3 PRG swap puts second-last at $8000");
+    checkEq(cart.read(0xA000), 0x28, "MMC3 PRG swap keeps R7 at $A000");
+    checkEq(cart.read(0xC000), 0x30, "MMC3 PRG swap puts R6 at $C000");
+    checkEq(cart.read(0xE000), 0x88, "MMC3 PRG swap keeps last at $E000");
+    cart.write(0x8000, 0x06);
+
+    // CHR mapping mode bit 7 clear: R0/R1 2 KiB at $0000/$0800, R2-R5 1 KiB.
+    cart.write(0x8000, 0x00);
+    cart.write(0x8001, 2);
+    checkEq(cart.readChr(0x0000), 0x42, "MMC3 R0=2 2K bank at $0000");
+    checkEq(cart.readChr(0x03FF), 0x42, "MMC3 R0 second half of first 1K");
+    checkEq(cart.readChr(0x0400), 0x43, "MMC3 R0 second 1K is bank 3");
+    cart.write(0x8000, 0x01);
+    cart.write(0x8001, 4);
+    checkEq(cart.readChr(0x0800), 0x44, "MMC3 R1=4 2K bank at $0800");
+    checkEq(cart.readChr(0x0C00), 0x45, "MMC3 R1 second 1K is bank 5");
+    cart.write(0x8000, 0x02);
+    cart.write(0x8001, 10);
+    checkEq(cart.readChr(0x1000), 0x4A, "MMC3 R2=10 1K bank at $1000");
+    cart.write(0x8000, 0x03);
+    cart.write(0x8001, 11);
+    checkEq(cart.readChr(0x1400), 0x4B, "MMC3 R3=11 1K bank at $1400");
+    cart.write(0x8000, 0x04);
+    cart.write(0x8001, 12);
+    checkEq(cart.readChr(0x1800), 0x4C, "MMC3 R4=12 1K bank at $1800");
+    cart.write(0x8000, 0x05);
+    cart.write(0x8001, 13);
+    checkEq(cart.readChr(0x1C00), 0x4D, "MMC3 R5=13 1K bank at $1C00");
+    // Odd R0 value ignores bit 0 (3 & 0xFE = 2).
+    cart.write(0x8000, 0x00);
+    cart.write(0x8001, 3);
+    checkEq(cart.readChr(0x0000), 0x42, "MMC3 R0 ignores low bit");
+    // R2 values beyond physical bank count mask to bank count.
+    cart.write(0x8000, 0x02);
+    cart.write(0x8001, 34);
+    checkEq(cart.readChr(0x1000), 0x42, "MMC3 R2=34 masked to bank 2");
+
+    // CHR A12 inversion: bit 7 swaps $0000-$0FFF and $1000-$1FFF halves.
+    cart.write(0x8000, 0x80);
+    cart.write(0x8001, 2);
+    cart.write(0x8000, 0x82);
+    cart.write(0x8001, 10);
+    checkEq(cart.readChr(0x0000), 0x4A, "MMC3 CHR inversion puts R2 at $0000");
+    checkEq(cart.readChr(0x0400), 0x4B, "MMC3 CHR inversion puts R3 at $0400");
+    checkEq(cart.readChr(0x1000), 0x42, "MMC3 CHR inversion puts R0 at $1000");
+    checkEq(cart.readChr(0x1400), 0x43, "MMC3 CHR inversion R0 second 1K");
+    checkEq(cart.readChr(0x1800), 0x44, "MMC3 CHR inversion puts R1 at $1800");
+    cart.write(0x8000, 0x00);
+
+    // Nametable arrangement register at even $A000.
+    cart.write(0xA000, 0);
+    check(cart.getMirroring() == PPU_MIRROR_HORIZONTAL,
+          "MMC3 $A000 bit0=0 selects horizontal arrangement");
+    cart.write(0xA000, 1);
+    check(cart.getMirroring() == PPU_MIRROR_VERTICAL,
+          "MMC3 $A000 bit0=1 selects vertical arrangement");
+
+    // PRG RAM protect/enable register at odd $A001.
+    cart.write(0x6000, 0x11);
+    checkEq(cart.read(0x6000), 0x11, "MMC3 PRG RAM enabled by default");
+    cart.write(0xA001, 0xC0);
+    cart.write(0x6000, 0x22);
+    checkEq(cart.read(0x6000), 0x11, "MMC3 PRG RAM write protect blocks writes");
+    cart.write(0xA001, 0x80);
+    cart.write(0x6000, 0x33);
+    checkEq(cart.read(0x6000), 0x33, "MMC3 PRG RAM writes allowed after unprotect");
+    cart.write(0xA001, 0x00);
+    checkEq(cart.read(0x6000), 0x00, "MMC3 PRG RAM disabled returns open bus/0");
+    cart.write(0xA001, 0x80);
+    checkEq(cart.read(0x6000), 0x33, "MMC3 PRG RAM contents retained after re-enable");
+
+    // MMC3 IRQ counter clocked by filtered PPU A12 rising edges.
+    PpuNes ppu;
+    ppu.setPpuBus(cart.getPpuBus());
+    ppu.setMirroring(cart.getMirroring());
+    cart.setPpu(&ppu);
+    IrqCapture capture;
+    capture.line = false;
+    cart.setIrqCallback([](void *ctx, bool asserted) {
+        static_cast<IrqCapture *>(ctx)->line = asserted;
+    }, &capture);
+    cart.write(0xC000, 2);
+    cart.write(0xC001, 0);
+    cart.write(0xE001, 0);
+    // Rising edge after A12 low for 15 PPU dots clocks the counter.
+    cart.observePpuAddress(0x0000);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    cart.observePpuAddress(0x1000);
+    check(!capture.line, "MMC3 IRQ reload doesn't assert on first clock");
+    cart.observePpuAddress(0x0000);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    cart.observePpuAddress(0x1000);
+    check(!capture.line, "MMC3 IRQ counter 2->1 no IRQ");
+    cart.observePpuAddress(0x0000);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    cart.observePpuAddress(0x1000);
+    check(capture.line, "MMC3 IRQ asserts when counter reaches 0");
+    cart.write(0xE000, 0);
+    check(!capture.line, "MMC3 IRQ disable acknowledges and deasserts IRQ");
+    cart.write(0xE001, 0);
+    check(!capture.line, "MMC3 IRQ enable alone doesn't assert cleared IRQ");
+
+    // Reload value 0 fires on every filtered clock (normal Sharp MMC3B/C).
+    cart.write(0xC000, 0);
+    cart.write(0xC001, 0);
+    cart.observePpuAddress(0x0000);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    cart.observePpuAddress(0x1000);
+    check(capture.line, "MMC3 IRQ latch 0 triggers immediately on filtered clock");
+    cart.write(0xE000, 0);
+    check(!capture.line, "MMC3 IRQ acknowledge clears latch-0 pending");
+
+    // Short A12 low pulses are filtered out.
+    cart.write(0xC000, 0);
+    cart.write(0xC001, 0);
+    cart.write(0xE001, 0);
+    cart.observePpuAddress(0x0000);
+    for (int i = 0; i < 3; i++) {
+        ppu.tick();
+    }
+    cart.observePpuAddress(0x1000);
+    check(!capture.line, "MMC3 short A12 low pulse ignored by filter");
+    cart.observePpuAddress(0x0000);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    cart.observePpuAddress(0x1000);
+    check(capture.line, "MMC3 long A12 low pulse clocks after short pulse");
+    cart.write(0xE000, 0);
+
+    // CHR ROM writes ignored.
+    cart.writeChr(0x0000, 0x99);
+    checkEq(cart.readChr(0x0000), 0x42, "MMC3 CHR ROM writes ignored");
+}
+
 static void testMapper1Mmc1() {
     // 8 PRG banks of 16 KiB (128 KiB) and 4 CHR banks of 8 KiB (32 KiB).
     std::vector<uint8_t> rom = makeMappedRom(8, 4, 1, 0x10, 0x40);
@@ -305,15 +489,6 @@ static void testMapper1Mmc1() {
     checkEq(cart.readChr(0x0000), 0x44, "MMC1 CHR ROM writes ignored");
 }
 
-static void testMapper4UnsupportedPlaceholder() {
-    // Mapper 4 is added in a separate step; keep rejection test meaningful
-    // with a mapper that task 5 does not implement.
-    std::vector<uint8_t> rom = makeMappedRom(2, 1, 9, 0x10, 0x20);
-    Cartridge cart;
-    check(!cart.loadData(&rom[0], rom.size()), "reject unsupported mapper 9");
-    check(strstr(cart.getError(), "mapper") != 0, "unsupported mapper error reported");
-}
-
 static void testTrainerAndErrors() {
     std::vector<uint8_t> rom = makeNesRom(1, 1, 0x04, 0x00, 0x40, 0x50);
     Cartridge cart;
@@ -396,7 +571,7 @@ int main() {
     testNrom128AndMirroring();
     testNrom256MirroringAndChrRam();
     testMapper1Mmc1();
-    testMapper4UnsupportedPlaceholder();
+    testMapper4Mmc3();
     testMapper2Uxrom();
     testMapper3Cnrom();
     testMapper7Axrom();

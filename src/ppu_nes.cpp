@@ -342,6 +342,9 @@ uint8_t PpuNes::paletteIndex(uint16_t address) const {
 
 uint8_t PpuNes::ppuRead(uint16_t address) const {
     uint16_t addr = address & 0x3FFF;
+    if (ppuBus != 0) {
+        ppuBus->observeAddress(addr);
+    }
     if (addr < 0x2000) {
         return ppuBusRead(addr);
     }
@@ -353,6 +356,9 @@ uint8_t PpuNes::ppuRead(uint16_t address) const {
 
 void PpuNes::ppuWrite(uint16_t address, uint8_t value) {
     uint16_t addr = address & 0x3FFF;
+    if (ppuBus != 0) {
+        ppuBus->observeAddress(addr);
+    }
     if (addr < 0x2000) {
         ppuBusWrite(addr, value);
     } else if (addr < 0x3F00) {

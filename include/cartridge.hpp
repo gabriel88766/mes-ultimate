@@ -18,6 +18,7 @@ public:
     void setCartridge(Cartridge *newCartridge);
     uint8_t read(uint16_t address);
     void write(uint16_t address, uint8_t value);
+    void observeAddress(uint16_t address);
 
 private:
     Cartridge *cartridge;
@@ -37,9 +38,11 @@ public:
     PpuBus *getPpuBus();
     void setPpu(PpuNes *newPpu);
     void setCpu(Cpu6502 *newCpu);
+    void setIrqCallback(void (*callback)(void *, bool), void *context);
 
     uint8_t read(uint16_t address);
     void write(uint16_t address, uint8_t value);
+    void observePpuAddress(uint16_t address);
 
     uint8_t readChr(uint16_t address) const;
     void writeChr(uint16_t address, uint8_t value);
@@ -87,6 +90,21 @@ private:
     bool lastWriteValid;
     uint64_t lastWriteCycle;
 
+    uint8_t mmc3Select;
+    uint8_t mmc3Regs[8];
+    bool mmc3IrqEnabled;
+    bool mmc3IrqPending;
+    bool mmc3IrqReload;
+    uint8_t mmc3IrqLatch;
+    uint8_t mmc3IrqCounter;
+    bool mmc3A12High;
+    uint64_t mmc3A12LowAt;
+    bool mmc3PrgRamEnabled;
+    bool mmc3PrgRamWriteProtect;
+    bool irqLine;
+    void (*irqCallback)(void *, bool);
+    void *irqContext;
+
     void clearState();
     void clearBanks();
     bool parseHeader(const uint8_t *data, size_t size);
@@ -105,4 +123,11 @@ private:
     void mapMmc1Chr();
     void resetMmc1Shift();
     void applyMmc1Control();
+    void mapMmc3Banks();
+    void mapMmc3Chr();
+    void mapMmc3Prg();
+    void mapMmc3PrgRam();
+    void clockMmc3Irq();
+    void updateIrqLine();
+    uint64_t currentPpuDot() const;
 };

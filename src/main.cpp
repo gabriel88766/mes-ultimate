@@ -64,6 +64,8 @@ private:
     int timerId;
     uint8_t buttons;
     bool pal;
+    bool apuIrq;
+    bool cartridgeIrq;
 
     void setup();
     void applyRegion();
@@ -83,6 +85,8 @@ MainWindow::MainWindow(Cartridge *newCartridge) {
     timerId = 0;
     buttons = 0;
     pal = false;
+    apuIrq = false;
+    cartridgeIrq = false;
     image = QImage(256, 240, QImage::Format_RGB888);
     image.fill(qRgb(0, 0, 0));
     setFocusPolicy(Qt::StrongFocus);
@@ -241,8 +245,15 @@ void MainWindow::setup() {
         static_cast<Cpu6502 *>(ctx)->setNmi(asserted);
     }, &cpu);
     apu.setIrqCallback([](void *ctx, bool asserted) {
-        static_cast<Cpu6502 *>(ctx)->setIrq(asserted);
-    }, &cpu);
+        MainWindow *window = static_cast<MainWindow *>(ctx);
+        window->apuIrq = asserted;
+        window->cpu.setIrq(window->apuIrq || window->cartridgeIrq);
+    }, this);
+    cartridge->setIrqCallback([](void *ctx, bool asserted) {
+        MainWindow *window = static_cast<MainWindow *>(ctx);
+        window->cartridgeIrq = asserted;
+        window->cpu.setIrq(window->apuIrq || window->cartridgeIrq);
+    }, this);
     bus.setControllerButtons(0, 0);
     bus.setControllerButtons(1, 0);
     cpu.reset();

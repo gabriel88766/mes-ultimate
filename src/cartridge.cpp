@@ -39,6 +39,12 @@ void CartridgePpuPort::write(uint16_t address, uint8_t value) {
     }
 }
 
+void CartridgePpuPort::observeAddress(uint16_t address) {
+    if (cartridge != 0) {
+        cartridge->observePpuAddress(address);
+    }
+}
+
 Cartridge::Cartridge() {
     ppuPort.setCartridge(this);
     loaded = false;
@@ -60,6 +66,20 @@ Cartridge::Cartridge() {
     mmc1PrgBank = 0;
     lastWriteValid = false;
     lastWriteCycle = 0;
+    mmc3Select = 0;
+    memset(mmc3Regs, 0, sizeof(mmc3Regs));
+    mmc3IrqEnabled = false;
+    mmc3IrqPending = false;
+    mmc3IrqReload = false;
+    mmc3IrqLatch = 0;
+    mmc3IrqCounter = 0;
+    mmc3A12High = false;
+    mmc3A12LowAt = 0;
+    mmc3PrgRamEnabled = true;
+    mmc3PrgRamWriteProtect = false;
+    irqLine = false;
+    irqCallback = 0;
+    irqContext = 0;
     clearBanks();
 }
 
@@ -97,6 +117,19 @@ void Cartridge::clearState() {
     mmc1PrgBank = 0;
     lastWriteValid = false;
     lastWriteCycle = 0;
+    mmc3Select = 0;
+    memset(mmc3Regs, 0, sizeof(mmc3Regs));
+    mmc3IrqEnabled = false;
+    mmc3IrqPending = false;
+    mmc3IrqReload = false;
+    mmc3IrqLatch = 0;
+    mmc3IrqCounter = 0;
+    mmc3A12High = false;
+    mmc3A12LowAt = 0;
+    mmc3PrgRamEnabled = true;
+    mmc3PrgRamWriteProtect = false;
+    irqLine = false;
+    mmc3IrqEnabled = false;
 }
 
 bool Cartridge::loadFile(const char *path) {
@@ -155,7 +188,7 @@ bool Cartridge::loadData(const uint8_t *data, size_t size) {
         headerMapper |= ((int)(data[8] & 0xF0)) << 4;
     }
     if (!(headerMapper == 0 || headerMapper == 1 || headerMapper == 2 ||
-          headerMapper == 3 || headerMapper == 7)) {
+          headerMapper == 3 || headerMapper == 4 || headerMapper == 7)) {
         char buffer[80];
         snprintf(buffer, sizeof(buffer), "Unsupported mapper %d", headerMapper);
         error = buffer;
@@ -243,6 +276,11 @@ void Cartridge::setPpu(PpuNes *newPpu) {
 
 void Cartridge::setCpu(Cpu6502 *newCpu) {
     cpu = newCpu;
+}
+
+void Cartridge::setIrqCallback(void (*callback)(void *, bool), void *context) {
+    irqCallback = callback;
+    irqContext = context;
 }
 
 void Cartridge::updateMirroring() {
@@ -492,6 +530,155 @@ void Cartridge::mapMmc1Banks() {
     applyMmc1Control();
 }
 
+void Cartridge::mapMmc3PrgRam() {
+    if (prgRam.size() >= PRG_WINDOW_SIZE) {
+        if (mmc3PrgRamEnabled) {
+            setPrgWindow(0, &prgRam[0],
+                         mmc3PrgRamWriteProtect ? 0 : &prgRam[0]);
+        } else {
+            setPrgWindow(0, 0, 0);
+        }
+    }
+}
+
+void Cartridge::mapMmc3Chr() {
+    for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+        setChrWindow(i, 0, 0);
+    }
+    const uint8_t *readBase = 0;
+    uint8_t *writeBase = 0;
+    int totalSize = 0;
+    if (chrRamEnabled) {
+        if (chrRam.empty()) {
+            return;
+        }
+        readBase = &chrRam[0];
+        writeBase = &chrRam[0];
+        totalSize = (int)chrRam.size();
+    } else {
+        if (chrRom.empty()) {
+            return;
+        }
+        readBase = &chrRom[0];
+        totalSize = (int)chrRom.size();
+    }
+    int bankCount = totalSize / 1024;
+    if (bankCount <= 0) {
+        return;
+    }
+    bool invert = (mmc3Select & 0x80) != 0;
+    int lowBase = invert ? 4 : 0;
+    int highBase = invert ? 0 : 4;
+    // 2 KiB banks R0/R1 ignore the low register bit.
+    int r0 = maskBank(mmc3Regs[0] & 0xFE, bankCount);
+    int r1 = maskBank(mmc3Regs[1] & 0xFE, bankCount);
+    int r2 = maskBank(mmc3Regs[2], bankCount);
+    int r3 = maskBank(mmc3Regs[3], bankCount);
+    int r4 = maskBank(mmc3Regs[4], bankCount);
+    int r5 = maskBank(mmc3Regs[5], bankCount);
+    int banks[8];
+    banks[lowBase + 0] = r0;
+    banks[lowBase + 1] = maskBank(r0 + 1, bankCount);
+    banks[lowBase + 2] = r1;
+    banks[lowBase + 3] = maskBank(r1 + 1, bankCount);
+    banks[highBase + 0] = r2;
+    banks[highBase + 1] = r3;
+    banks[highBase + 2] = r4;
+    banks[highBase + 3] = r5;
+    for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+        size_t offset = (size_t)banks[i] * CHR_WINDOW_SIZE;
+        if (offset + CHR_WINDOW_SIZE <= (size_t)totalSize) {
+            setChrWindow(i, readBase + offset,
+                         writeBase != 0 ? writeBase + offset : 0);
+        }
+    }
+}
+
+void Cartridge::mapMmc3Prg() {
+    int bankCount = (int)(prgRom.size() / PRG_WINDOW_SIZE);
+    if (bankCount <= 0) {
+        return;
+    }
+    int r6 = maskBank(mmc3Regs[6] & 0x3F, bankCount);
+    int r7 = maskBank(mmc3Regs[7] & 0x3F, bankCount);
+    int secondLast = maskBank(bankCount - 2, bankCount);
+    int last = bankCount - 1;
+    int bank8000 = r6;
+    int bankC000 = secondLast;
+    if ((mmc3Select & 0x40) != 0) {
+        bank8000 = secondLast;
+        bankC000 = r6;
+    }
+    setPrgWindow(1, &prgRom[(size_t)bank8000 * PRG_WINDOW_SIZE], 0);
+    setPrgWindow(2, &prgRom[(size_t)r7 * PRG_WINDOW_SIZE], 0);
+    setPrgWindow(3, &prgRom[(size_t)bankC000 * PRG_WINDOW_SIZE], 0);
+    setPrgWindow(4, &prgRom[(size_t)last * PRG_WINDOW_SIZE], 0);
+}
+
+void Cartridge::mapMmc3Banks() {
+    mapMmc3PrgRam();
+    mapMmc3Prg();
+    mapMmc3Chr();
+}
+
+uint64_t Cartridge::currentPpuDot() const {
+    if (ppu == 0) {
+        return 0;
+    }
+    uint64_t frameDots = (uint64_t)ppu->getScanlinesPerFrame() * 341ULL;
+    uint64_t position = (uint64_t)ppu->getScanline() * 341ULL +
+                        (uint64_t)ppu->getDot();
+    return ppu->getFrameCount() * frameDots + position;
+}
+
+void Cartridge::updateIrqLine() {
+    bool line = mmc3IrqPending && mmc3IrqEnabled;
+    if (line != irqLine) {
+        irqLine = line;
+        if (irqCallback != 0) {
+            irqCallback(irqContext, line);
+        }
+    }
+}
+
+void Cartridge::clockMmc3Irq() {
+    if (mmc3IrqCounter == 0 || mmc3IrqReload) {
+        mmc3IrqCounter = mmc3IrqLatch;
+        mmc3IrqReload = false;
+    } else {
+        mmc3IrqCounter = (uint8_t)(mmc3IrqCounter - 1);
+    }
+    if (mmc3IrqCounter == 0 && mmc3IrqEnabled) {
+        mmc3IrqPending = true;
+    }
+    updateIrqLine();
+}
+
+void Cartridge::observePpuAddress(uint16_t address) {
+    if (mapper != 4) {
+        return;
+    }
+    bool high = (address & 0x1000) != 0;
+    uint64_t now = currentPpuDot();
+    if (high == mmc3A12High) {
+        return;
+    }
+    if (!high) {
+        mmc3A12High = false;
+        mmc3A12LowAt = now;
+        return;
+    }
+    // A12 must remain low for at least three M2 (CPU) falling edges.
+    // One CPU cycle is three PPU dots on NTSC and 16/5 dots on PAL.
+    uint64_t threshold = (ppu != 0 && ppu->isPal()) ? 10 : 9;
+    bool wasLowLongEnough = now >= mmc3A12LowAt &&
+                            (now - mmc3A12LowAt) >= threshold;
+    mmc3A12High = true;
+    if (wasLowLongEnough) {
+        clockMmc3Irq();
+    }
+}
+
 void Cartridge::initializeMapper() {
     prgBank16 = 0;
     chrBank8 = 0;
@@ -502,6 +689,18 @@ void Cartridge::initializeMapper() {
     mmc1ChrBank0 = 0;
     mmc1ChrBank1 = 0;
     mmc1PrgBank = 0;
+    mmc3Select = 0;
+    memset(mmc3Regs, 0, sizeof(mmc3Regs));
+    mmc3IrqEnabled = false;
+    mmc3IrqPending = false;
+    mmc3IrqReload = false;
+    mmc3IrqLatch = 0;
+    mmc3IrqCounter = 0;
+    mmc3A12High = false;
+    mmc3A12LowAt = 0;
+    mmc3PrgRamEnabled = true;
+    mmc3PrgRamWriteProtect = false;
+    irqLine = false;
     switch (mapper) {
     case 0:
         mapNromBanks();
@@ -514,6 +713,9 @@ void Cartridge::initializeMapper() {
         break;
     case 3:
         mapCnromBanks();
+        break;
+    case 4:
+        mapMmc3Banks();
         break;
     case 7:
         mapAxromBanks();
@@ -562,6 +764,43 @@ void Cartridge::mapperWrite(uint16_t address, uint8_t value, bool consecutive) {
     case 3:
         chrBank8 = value;
         mapCnromBanks();
+        break;
+    case 4:
+        if (address < 0xA000) {
+            if ((address & 1) == 0) {
+                mmc3Select = value;
+                mapMmc3Banks();
+            } else {
+                mmc3Regs[mmc3Select & 7] = value;
+                mapMmc3Banks();
+            }
+        } else if (address < 0xC000) {
+            if ((address & 1) == 0) {
+                mirroring = ((value & 1) != 0) ? PPU_MIRROR_VERTICAL
+                                               : PPU_MIRROR_HORIZONTAL;
+                updateMirroring();
+            } else {
+                mmc3PrgRamEnabled = (value & 0x80) != 0;
+                mmc3PrgRamWriteProtect = (value & 0x40) != 0;
+                mapMmc3PrgRam();
+            }
+        } else if (address < 0xE000) {
+            if ((address & 1) == 0) {
+                mmc3IrqLatch = value;
+            } else {
+                mmc3IrqCounter = 0;
+                mmc3IrqReload = true;
+            }
+        } else {
+            if ((address & 1) == 0) {
+                mmc3IrqEnabled = false;
+                mmc3IrqPending = false;
+                updateIrqLine();
+            } else {
+                mmc3IrqEnabled = true;
+                updateIrqLine();
+            }
+        }
         break;
     case 7:
         axromLatch = value;

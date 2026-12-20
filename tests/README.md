@@ -12,7 +12,7 @@ ctest --test-dir build --output-on-failure
 transactions and interrupt timing. `test_ppu` contains unit tests for PPU
 registers, rendering, sprite behaviour, NES bus mapping and OAM DMA timing.
 `test_task3` covers the iNES cartridge loader, CHR/PRG memory, mappers
-0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM) and 7 (AxROM), and
+0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3) and 7 (AxROM), and
 standard controller reads. `test_apu` covers the APU channels, NTSC/PAL
 frame counter GET/PUT timing and region switching, noise/DMC period tables,
 mixer tables, NTSC/PAL audio sample generation and DMC DMA stall integration.
