@@ -395,6 +395,92 @@ static void testMapper4Mmc3() {
     check(capture.line, "MMC3 long A12 low pulse clocks after short pulse");
     cart.write(0xE000, 0);
 
+    // $2006 writes update the PPU address bus and must clock MMC3 A12.
+    while (ppu.isWarmup()) {
+        ppu.tick();
+    }
+    cart.write(0xC000, 1);
+    cart.write(0xC001, 0);
+    cart.write(0xE001, 0);
+    ppu.writeRegister(6, 0x00);
+    ppu.writeRegister(6, 0x00);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    ppu.writeRegister(6, 0x10);
+    ppu.writeRegister(6, 0x00);
+    check(!capture.line, "MMC3 $2006 A12 rising edge reloads counter");
+    ppu.writeRegister(6, 0x00);
+    ppu.writeRegister(6, 0x00);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    ppu.writeRegister(6, 0x10);
+    ppu.writeRegister(6, 0x00);
+    check(capture.line, "MMC3 $2006 A12 rising edge decrements counter to zero");
+    cart.write(0xE000, 0);
+
+    // $2007 read/write VRAM address increments that cross A12 also clock.
+    cart.write(0xC000, 1);
+    cart.write(0xC001, 0);
+    cart.write(0xE001, 0);
+    ppu.writeRegister(6, 0x00);
+    ppu.writeRegister(6, 0x00);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    ppu.writeRegister(6, 0x10);
+    ppu.writeRegister(6, 0x00);
+    check(!capture.line, "MMC3 reload before $2007 A12 test");
+    ppu.writeRegister(6, 0x0F);
+    ppu.writeRegister(6, 0xFF);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    ppu.readRegister(7);
+    check(capture.line, "MMC3 $2007 read increment across A12 clocks counter");
+    cart.write(0xE000, 0);
+    check(!capture.line, "MMC3 $2007 read test IRQ acknowledged");
+
+    cart.write(0xC000, 1);
+    cart.write(0xC001, 0);
+    cart.write(0xE001, 0);
+    ppu.writeRegister(6, 0x00);
+    ppu.writeRegister(6, 0x00);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    ppu.writeRegister(6, 0x10);
+    ppu.writeRegister(6, 0x00);
+    check(!capture.line, "MMC3 reload before $2007 write A12 test");
+    ppu.writeRegister(6, 0x0F);
+    ppu.writeRegister(6, 0xFF);
+    for (int i = 0; i < 15; i++) {
+        ppu.tick();
+    }
+    ppu.writeRegister(7, 0x00);
+    check(capture.line, "MMC3 $2007 write increment across A12 clocks counter");
+    cart.write(0xE000, 0);
+
+    // Dummy sprite pattern fetches for unused slots still toggle A12.
+    ppu.writeRegister(0x2000, 0x08);
+    ppu.writeRegister(0x2001, 0x00);
+    ppu.writeRegister(3, 0);
+    for (int i = 0; i < 256; i++) {
+        ppu.writeRegister(4, 0xFF);
+    }
+    cart.write(0xC000, 0);
+    cart.write(0xC001, 0);
+    cart.write(0xE001, 0);
+    ppu.writeRegister(0x2000, 0x08);
+    ppu.writeRegister(0x2001, 0x18);
+    for (int i = 0; i < 341 * 262 && !capture.line; i++) {
+        ppu.tick();
+    }
+    check(capture.line, "MMC3 dummy sprite pattern fetch clocks A12 with empty OAM");
+    ppu.writeRegister(0x2001, 0x00);
+    cart.write(0xE000, 0);
+
     // CHR ROM writes ignored.
     cart.writeChr(0x0000, 0x99);
     checkEq(cart.readChr(0x0000), 0x42, "MMC3 CHR ROM writes ignored");

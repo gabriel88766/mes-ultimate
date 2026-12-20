@@ -70,10 +70,12 @@ framebuffer and lookup helpers are kept for logic tests.
   lower/upper and four-screen) plus 32 bytes of palette RAM.
 - The bus also exposes mapper hooks: `observeAddress()` reports every PPU
   address access (including the address committed by the second `$2006`
-  write), `setAccessType()` distinguishes background/sprite/nametable and
-  `$2007` data fetches, and `readNametable()`/`writeNametable()` let a mapper
-  supply ExRAM, CHR-ROM/RAM or CIRAM-backed nametables. Mappers that do not
-  override a hook keep the PPU's normal CIRAM behaviour.
+  write and VRAM-address increments, as well as dummy tile `$FF` sprite
+  pattern fetches for unused slots), `setAccessType()` distinguishes
+  background/sprite/nametable and `$2007` data fetches, and
+  `readNametable()`/`writeNametable()` let a mapper supply ExRAM, CHR-ROM/RAM
+  or CIRAM-backed nametables. Mappers that do not override a hook keep the
+  PPU's normal CIRAM behaviour.
 - Reads from write-only registers return the shared PPU open-bus latch.
   All PPU register reads and writes update that latch.
 - NMI is the logical AND of the VBlank flag and PPUCTRL bit 7. A callback

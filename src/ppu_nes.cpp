@@ -519,6 +519,9 @@ uint8_t PpuNes::readRegister(uint16_t address) {
             readBuffer = ppuRead(addr);
         }
         incrementVramAddress();
+        if (ppuBus != 0) {
+            ppuBus->observeAddress((uint16_t)(v & 0x3FFF));
+        }
         return value;
     }
     return ioLatch;
@@ -590,6 +593,11 @@ void PpuNes::writeRegister(uint16_t address, uint8_t value) {
             t = (uint16_t)((t & 0x7F00) | value);
             writeLatch = false;
             vCopyDelay = 1;
+            // The PPU address bus reflects the new VRAM address after the
+            // second $2006 write. Mappers that watch A12 (MMC3) must see it.
+            if (ppuBus != 0) {
+                ppuBus->observeAddress((uint16_t)(t & 0x3FFF));
+            }
         }
         return;
     }
@@ -599,6 +607,9 @@ void PpuNes::writeRegister(uint16_t address, uint8_t value) {
         }
         ppuWrite((uint16_t)(v & 0x3FFF), value);
         incrementVramAddress();
+        if (ppuBus != 0) {
+            ppuBus->observeAddress((uint16_t)(v & 0x3FFF));
+        }
         return;
     }
 }
@@ -632,6 +643,9 @@ void PpuNes::runBackgroundFetch() {
             atBits = (uint8_t)((atByte >> shift) & 3);
         } else if (phase == 5) {
             fetchAddress = patternFetchAddress();
+            if (ppuBus != 0) {
+                ppuBus->observeAddress((uint16_t)(fetchAddress & 0x3FFF));
+            }
         } else if (phase == 6) {
             if (ppuBus != 0) {
                 ppuBus->setAccessType(PPU_ACCESS_BACKGROUND_PATTERN);
@@ -639,6 +653,9 @@ void PpuNes::runBackgroundFetch() {
             bgLo = ppuRead(fetchAddress);
         } else if (phase == 7) {
             fetchAddress = (uint16_t)(patternFetchAddress() + 8);
+            if (ppuBus != 0) {
+                ppuBus->observeAddress((uint16_t)(fetchAddress & 0x3FFF));
+            }
         } else {
             if (ppuBus != 0) {
                 ppuBus->setAccessType(PPU_ACCESS_BACKGROUND_PATTERN);
@@ -862,45 +879,49 @@ void PpuNes::runSpriteFetch() {
         spriteFetchAttr[slot] = attr;
     } else if (phase == 3) {
         spriteFetchX[slot] = secondaryOam[slot * 4 + 3];
-    } else if (phase == 5 || phase == 7) {
+    } else if (phase >= 4) {
         uint8_t sy = secondaryOam[slot * 4 + 0];
         uint8_t tile = secondaryOam[slot * 4 + 1];
         uint8_t attr = (uint8_t)(secondaryOam[slot * 4 + 2] & 0xE3);
         bool valid = slotValid[slot] && scanline >= 0 && scanline < 240;
-        if (valid) {
-            int height = (ctrl & 0x20) ? 16 : 8;
-            int row = scanline - (int)sy;
-            if (row < 0) {
-                row = 0;
+        int height = (ctrl & 0x20) ? 16 : 8;
+        int row = scanline - (int)sy;
+        if (row < 0) {
+            row = 0;
+        }
+        if (row >= height) {
+            row = height - 1;
+        }
+        if ((attr & 0x80) != 0) {
+            row = height - 1 - row;
+        }
+        uint16_t address;
+        if (height == 8) {
+            uint16_t base = (uint16_t)((ctrl & 0x08) ? 0x1000 : 0x0000);
+            address = (uint16_t)(base + (uint16_t)tile * 16 + (row & 7));
+        } else {
+            uint16_t base = (uint16_t)((tile & 1) ? 0x1000 : 0x0000);
+            uint16_t tileIndex = (uint16_t)((tile & 0xFE) + ((row & 0x0F) >= 8 ? 1 : 0));
+            address = (uint16_t)(base + tileIndex * 16 + (row & 7));
+        }
+        if ((phase & 1) == 0) {
+            // Pattern fetch address appears on the PPU bus on the first dot
+            // of the two-dot access; observe it before the data read.
+            if (ppuBus != 0) {
+                ppuBus->observeAddress((uint16_t)((address + ((phase >= 6) ? 8 : 0)) & 0x3FFF));
             }
-            if (row >= height) {
-                row = height - 1;
-            }
-            if ((attr & 0x80) != 0) {
-                row = height - 1 - row;
-            }
-            uint16_t address;
-            if (height == 8) {
-                uint16_t base = (uint16_t)((ctrl & 0x08) ? 0x1000 : 0x0000);
-                address = (uint16_t)(base + (uint16_t)tile * 16 + (row & 7));
-            } else {
-                uint16_t base = (uint16_t)((tile & 1) ? 0x1000 : 0x0000);
-                uint16_t tileIndex = (uint16_t)((tile & 0xFE) + ((row & 0x0F) >= 8 ? 1 : 0));
-                address = (uint16_t)(base + tileIndex * 16 + (row & 7));
-            }
+        } else {
             if (ppuBus != 0) {
                 ppuBus->setAccessType(PPU_ACCESS_SPRITE_PATTERN);
             }
+            // Unused sprite slots still perform tile $FF pattern fetches on
+            // the PPU bus; MMC3 A12 observation depends on these fetches.
             if (phase == 5) {
-                spriteFetchLo[slot] = ppuRead(address);
+                uint8_t value = ppuRead(address);
+                spriteFetchLo[slot] = valid ? value : 0;
             } else {
-                spriteFetchHi[slot] = ppuRead((uint16_t)(address + 8));
-            }
-        } else {
-            if (phase == 5) {
-                spriteFetchLo[slot] = 0;
-            } else {
-                spriteFetchHi[slot] = 0;
+                uint8_t value = ppuRead((uint16_t)(address + 8));
+                spriteFetchHi[slot] = valid ? value : 0;
             }
         }
     }

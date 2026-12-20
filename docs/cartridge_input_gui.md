@@ -87,8 +87,10 @@ Mapper-4 (MMC3) behaviour:
   counter and requests a reload; `$E000` even disables and acknowledges the
   IRQ; `$E001` odd enables it. The counter clocks on a rising edge of
   filtered PPU A12 after A12 has remained low for at least three CPU clock
-  cycles (nine PPU dots NTSC, 9.6 PAL); PPU `$2007`/`$2006` accesses and
-  normal pattern/nametable fetches are observed. The implementation models
+  cycles (nine PPU dots NTSC, 9.6 PAL); PPU `$2006` second-write address
+  changes, `$2007` accesses and their VRAM-address increments, nametable and
+  pattern fetches, and the dummy tile `$FF` sprite pattern fetches performed
+  for unused sprite slots are all observed. The implementation models
   the common Sharp MMC3B/C "normal" behaviour: reloading with value 0
   triggers an IRQ on every filtered clock. IRQ output is level-asserted and
   combined with the APU IRQ in the frontend.
