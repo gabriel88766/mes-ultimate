@@ -107,6 +107,13 @@ The mixer follows the documented nonlinear formulas using two lookup tables:
   `163.67 / (24329 / n + 100)` (zero when all TND channels are zero)
 - `output = pulse_out + tnd_out`, in the range 0.0 to 1.0
 
+Cartridge expansion audio is added to the mixer output through
+`ApuNes::setExpansionAudioCallback()`. `ApuNes::pulseMixValue()` and
+`ApuNes::tndMixValue()` expose the same lookup curves to mappers such as the
+MMC5 that mix APU-style pulse/PCM channels. The callback is evaluated once
+per CPU cycle together with the APU channels, so expansion audio follows the
+same resampling and filtering path.
+
 ## Audio output pipeline
 
 `ApuNes` renders mono signed 16-bit samples at a configurable rate

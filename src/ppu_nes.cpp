@@ -280,6 +280,14 @@ uint64_t PpuNes::getFrameCount() const {
     return frameCount;
 }
 
+uint8_t PpuNes::readCiram(uint16_t offset) const {
+    return nametableRam[offset & 0x0FFF];
+}
+
+void PpuNes::writeCiram(uint16_t offset, uint8_t value) {
+    nametableRam[offset & 0x0FFF] = value;
+}
+
 uint8_t PpuNes::getPixelIndex(int x, int y) const {
     if (x < 0 || x >= 256 || y < 0 || y >= 240) {
         return 0;
@@ -349,6 +357,12 @@ uint8_t PpuNes::ppuRead(uint16_t address) const {
         return ppuBusRead(addr);
     }
     if (addr < 0x3F00) {
+        if (ppuBus != 0) {
+            uint8_t value = 0;
+            if (ppuBus->readNametable(addr, &value)) {
+                return value;
+            }
+        }
         return nametableRam[mapNametable(addr)];
     }
     return (uint8_t)(paletteRam[paletteIndex(addr)] & 0x3F);
@@ -362,7 +376,9 @@ void PpuNes::ppuWrite(uint16_t address, uint8_t value) {
     if (addr < 0x2000) {
         ppuBusWrite(addr, value);
     } else if (addr < 0x3F00) {
-        nametableRam[mapNametable(addr)] = value;
+        if (ppuBus == 0 || !ppuBus->writeNametable(addr, value)) {
+            nametableRam[mapNametable(addr)] = value;
+        }
     } else {
         paletteRam[paletteIndex(addr)] = (uint8_t)(value & 0x3F);
     }
@@ -490,10 +506,16 @@ uint8_t PpuNes::readRegister(uint16_t address) {
             }
             value = (uint8_t)((ioLatch & 0xC0) | pal);
             ioLatch = value;
+            if (ppuBus != 0) {
+                ppuBus->setAccessType(PPU_ACCESS_DATA);
+            }
             readBuffer = ppuRead((uint16_t)(v & 0x2FFF));
         } else {
             value = readBuffer;
             ioLatch = value;
+            if (ppuBus != 0) {
+                ppuBus->setAccessType(PPU_ACCESS_DATA);
+            }
             readBuffer = ppuRead(addr);
         }
         incrementVramAddress();
@@ -572,6 +594,9 @@ void PpuNes::writeRegister(uint16_t address, uint8_t value) {
         return;
     }
     if (reg == 7) {
+        if (ppuBus != 0) {
+            ppuBus->setAccessType(PPU_ACCESS_DATA);
+        }
         ppuWrite((uint16_t)(v & 0x3FFF), value);
         incrementVramAddress();
         return;
@@ -592,20 +617,32 @@ void PpuNes::runBackgroundFetch() {
         if (phase == 1) {
             fetchAddress = tileFetchAddress();
         } else if (phase == 2) {
+            if (ppuBus != 0) {
+                ppuBus->setAccessType(PPU_ACCESS_BACKGROUND_NAMETABLE);
+            }
             ntByte = ppuRead(fetchAddress);
         } else if (phase == 3) {
             fetchAddress = attributeFetchAddress();
         } else if (phase == 4) {
+            if (ppuBus != 0) {
+                ppuBus->setAccessType(PPU_ACCESS_BACKGROUND_ATTRIBUTE);
+            }
             atByte = ppuRead(fetchAddress);
             int shift = ((v & 0x40) ? 4 : 0) | ((v & 0x02) ? 2 : 0);
             atBits = (uint8_t)((atByte >> shift) & 3);
         } else if (phase == 5) {
             fetchAddress = patternFetchAddress();
         } else if (phase == 6) {
+            if (ppuBus != 0) {
+                ppuBus->setAccessType(PPU_ACCESS_BACKGROUND_PATTERN);
+            }
             bgLo = ppuRead(fetchAddress);
         } else if (phase == 7) {
             fetchAddress = (uint16_t)(patternFetchAddress() + 8);
         } else {
+            if (ppuBus != 0) {
+                ppuBus->setAccessType(PPU_ACCESS_BACKGROUND_PATTERN);
+            }
             bgHi = ppuRead(fetchAddress);
             loadBackgroundShifters();
             incrementCoarseX();
@@ -615,10 +652,16 @@ void PpuNes::runBackgroundFetch() {
     if (dot == 337) {
         fetchAddress = tileFetchAddress();
     } else if (dot == 338) {
+        if (ppuBus != 0) {
+            ppuBus->setAccessType(PPU_ACCESS_BACKGROUND_NAMETABLE);
+        }
         ppuRead(fetchAddress);
     } else if (dot == 339) {
         fetchAddress = tileFetchAddress();
     } else if (dot == 340) {
+        if (ppuBus != 0) {
+            ppuBus->setAccessType(PPU_ACCESS_BACKGROUND_NAMETABLE);
+        }
         ppuRead(fetchAddress);
     }
 }
@@ -844,6 +887,9 @@ void PpuNes::runSpriteFetch() {
                 uint16_t base = (uint16_t)((tile & 1) ? 0x1000 : 0x0000);
                 uint16_t tileIndex = (uint16_t)((tile & 0xFE) + ((row & 0x0F) >= 8 ? 1 : 0));
                 address = (uint16_t)(base + tileIndex * 16 + (row & 7));
+            }
+            if (ppuBus != 0) {
+                ppuBus->setAccessType(PPU_ACCESS_SPRITE_PATTERN);
             }
             if (phase == 5) {
                 spriteFetchLo[slot] = ppuRead(address);

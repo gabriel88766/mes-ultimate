@@ -68,6 +68,12 @@ framebuffer and lookup helpers are kept for logic tests.
   the PPU falls back to internal 8 KiB CHR RAM. The PPU owns 4 KiB of
   nametable RAM mapped by `PpuMirroring` (horizontal, vertical, single-screen
   lower/upper and four-screen) plus 32 bytes of palette RAM.
+- The bus also exposes mapper hooks: `observeAddress()` reports every PPU
+  address access (including the address committed by the second `$2006`
+  write), `setAccessType()` distinguishes background/sprite/nametable and
+  `$2007` data fetches, and `readNametable()`/`writeNametable()` let a mapper
+  supply ExRAM, CHR-ROM/RAM or CIRAM-backed nametables. Mappers that do not
+  override a hook keep the PPU's normal CIRAM behaviour.
 - Reads from write-only registers return the shared PPU open-bus latch.
   All PPU register reads and writes update that latch.
 - NMI is the logical AND of the VBlank flag and PPUCTRL bit 7. A callback

@@ -218,6 +218,7 @@ void MainWindow::applyRegion() {
     cpu.setDivider(pal ? 16 : 12);
     dma.setDivider(pal ? 16 : 12);
     apu.setDivider(pal ? 16 : 12);
+    cartridge->setDivider(pal ? 16 : 12);
 }
 
 void MainWindow::setup() {
@@ -241,6 +242,7 @@ void MainWindow::setup() {
     clock.addHardware(&ppu);
     clock.addHardware(&apu);
     clock.addHardware(&dma);
+    clock.addHardware(cartridge);
     ppu.setNmiCallback([](void *ctx, bool asserted) {
         static_cast<Cpu6502 *>(ctx)->setNmi(asserted);
     }, &cpu);
@@ -254,6 +256,9 @@ void MainWindow::setup() {
         window->cartridgeIrq = asserted;
         window->cpu.setIrq(window->apuIrq || window->cartridgeIrq);
     }, this);
+    apu.setExpansionAudioCallback([](void *ctx) {
+        return static_cast<Cartridge *>(ctx)->getExpansionAudioMix();
+    }, cartridge);
     bus.setControllerButtons(0, 0);
     bus.setControllerButtons(1, 0);
     cpu.reset();

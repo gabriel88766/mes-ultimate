@@ -526,6 +526,8 @@ ApuNes::ApuNes() {
     previousMix = 0.0f;
     highPassAlpha = 1.0f;
     lowPassAlpha = 1.0f;
+    expansionAudioCallback = 0;
+    expansionAudioContext = 0;
     irqCallback = 0;
     irqContext = 0;
     irqLine = false;
@@ -647,6 +649,33 @@ void ApuNes::applyFrameReset(uint8_t value) {
     updateIrq();
 }
 
+float ApuNes::pulseMixValue(int value) {
+    ensureMixTables();
+    if (value < 0) {
+        value = 0;
+    }
+    if (value > 30) {
+        value = 30;
+    }
+    return pulseMixTable[value];
+}
+
+float ApuNes::tndMixValue(int value) {
+    ensureMixTables();
+    if (value < 0) {
+        value = 0;
+    }
+    if (value > 202) {
+        value = 202;
+    }
+    return tndMixTable[value];
+}
+
+void ApuNes::setExpansionAudioCallback(float (*callback)(void *), void *context) {
+    expansionAudioCallback = callback;
+    expansionAudioContext = context;
+}
+
 float ApuNes::getMixerOutput() const {
     int pulseValue = pulse1.output() + pulse2.output();
     int tndValue = 3 * triangle.output() + 2 * noise.output() + dmc.output();
@@ -662,7 +691,11 @@ float ApuNes::getMixerOutput() const {
     if (tndValue > 202) {
         tndValue = 202;
     }
-    return pulseMixTable[pulseValue] + tndMixTable[tndValue];
+    float output = pulseMixTable[pulseValue] + tndMixTable[tndValue];
+    if (expansionAudioCallback != 0) {
+        output += expansionAudioCallback(expansionAudioContext);
+    }
+    return output;
 }
 
 void ApuNes::updateFilters() {

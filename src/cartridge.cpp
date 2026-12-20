@@ -1,4 +1,5 @@
 #include "cartridge.hpp"
+#include "apu_nes.hpp"
 #include "cpu6502.hpp"
 
 #include <cstdio>
@@ -45,6 +46,26 @@ void CartridgePpuPort::observeAddress(uint16_t address) {
     }
 }
 
+void CartridgePpuPort::setAccessType(PpuAccessType type) {
+    if (cartridge != 0) {
+        cartridge->setAccessType(type);
+    }
+}
+
+bool CartridgePpuPort::readNametable(uint16_t address, uint8_t *value) {
+    if (cartridge != 0) {
+        return cartridge->readNametable(address, value);
+    }
+    return false;
+}
+
+bool CartridgePpuPort::writeNametable(uint16_t address, uint8_t value) {
+    if (cartridge != 0) {
+        return cartridge->writeNametable(address, value);
+    }
+    return false;
+}
+
 Cartridge::Cartridge() {
     ppuPort.setCartridge(this);
     loaded = false;
@@ -80,6 +101,7 @@ Cartridge::Cartridge() {
     irqLine = false;
     irqCallback = 0;
     irqContext = 0;
+    resetMmc5State();
     clearBanks();
 }
 
@@ -130,6 +152,7 @@ void Cartridge::clearState() {
     mmc3PrgRamWriteProtect = false;
     irqLine = false;
     mmc3IrqEnabled = false;
+    resetMmc5State();
 }
 
 bool Cartridge::loadFile(const char *path) {
@@ -188,7 +211,8 @@ bool Cartridge::loadData(const uint8_t *data, size_t size) {
         headerMapper |= ((int)(data[8] & 0xF0)) << 4;
     }
     if (!(headerMapper == 0 || headerMapper == 1 || headerMapper == 2 ||
-          headerMapper == 3 || headerMapper == 4 || headerMapper == 7)) {
+          headerMapper == 3 || headerMapper == 4 || headerMapper == 5 ||
+          headerMapper == 7)) {
         char buffer[80];
         snprintf(buffer, sizeof(buffer), "Unsupported mapper %d", headerMapper);
         error = buffer;
@@ -632,7 +656,13 @@ uint64_t Cartridge::currentPpuDot() const {
 }
 
 void Cartridge::updateIrqLine() {
-    bool line = mmc3IrqPending && mmc3IrqEnabled;
+    bool line = false;
+    if (mapper == 4) {
+        line = mmc3IrqPending && mmc3IrqEnabled;
+    } else if (mapper == 5) {
+        line = (mmc5IrqPending && mmc5IrqEnabled) ||
+               (mmc5PcmIrqTrip && mmc5PcmIrqEnable);
+    }
     if (line != irqLine) {
         irqLine = line;
         if (irqCallback != 0) {
@@ -654,7 +684,712 @@ void Cartridge::clockMmc3Irq() {
     updateIrqLine();
 }
 
+
+static const uint8_t MMC5_DUTY_TABLE[4][8] = {
+    {0, 1, 0, 0, 0, 0, 0, 0},
+    {0, 1, 1, 0, 0, 0, 0, 0},
+    {0, 1, 1, 1, 1, 0, 0, 0},
+    {1, 0, 0, 1, 1, 1, 1, 1}
+};
+
+static const int MMC5_LENGTH_TABLE[32] = {
+    10, 254, 20, 2, 40, 4, 80, 6, 160, 8, 60, 10, 14, 12, 26, 14,
+    12, 16, 24, 18, 48, 20, 96, 22, 192, 24, 72, 26, 16, 28, 32, 30
+};
+
+void Cartridge::resetMmc5State() {
+    ppuAccessType = PPU_ACCESS_OTHER;
+    mmc5PrgMode = 3;
+    mmc5ChrMode = 0;
+    mmc5PrgRamProtect1 = 1;
+    mmc5PrgRamProtect2 = 2;
+    mmc5ExRamMode = 0;
+    mmc5ExRamWritten = false;
+    mmc5NametableMap = 0;
+    mmc5FillTile = 0;
+    mmc5FillAttr = 0;
+    memset(mmc5PrgRegs, 0, sizeof(mmc5PrgRegs));
+    mmc5PrgRegs[4] = 0xFF;
+    memset(mmc5ChrRegs, 0, sizeof(mmc5ChrRegs));
+    mmc5ChrUpper = 0;
+    mmc5LastChrSet = 0;
+    memset(mmc5ExRam, 0, sizeof(mmc5ExRam));
+    mmc5SplitMode = 0;
+    mmc5SplitScroll = 0;
+    mmc5SplitBank = 0;
+    mmc5IrqCompare = 0;
+    mmc5IrqEnabled = false;
+    mmc5IrqPending = false;
+    mmc5InFrame = false;
+    mmc5ScanlineCounter = 0;
+    mmc5LastScanline = -1;
+    mmc5Multiplicand = 0;
+    mmc5Multiplier = 0;
+    mmc5Product = 0;
+    mmc5CurrentExtAttr = 0;
+    mmc5CurrentSplit = false;
+    mmc5CurrentSplitRow = 0;
+    mmc5CurrentSplitColumn = 0;
+    mmc5PcmMode = 0;
+    mmc5PcmIrqEnable = false;
+    mmc5PcmIrqTrip = false;
+    mmc5PcmValue = 0;
+    mmc5AudioCounter = 0;
+    for (int i = 0; i < 2; i++) {
+        mmc5Pulses[i].lengthEnabled = false;
+        mmc5Pulses[i].halt = false;
+        mmc5Pulses[i].constantVolume = false;
+        mmc5Pulses[i].volume = 0;
+        mmc5Pulses[i].envelopeDivider = 0;
+        mmc5Pulses[i].envelopeDecay = 0;
+        mmc5Pulses[i].envelopeStart = false;
+        mmc5Pulses[i].duty = 0;
+        mmc5Pulses[i].timerValue = 0;
+        mmc5Pulses[i].timer = 2;
+        mmc5Pulses[i].sequence = 0;
+        mmc5Pulses[i].length = 0;
+    }
+}
+
+void Cartridge::mapMmc5PrgRam() {
+    if (prgRam.size() < PRG_WINDOW_SIZE) {
+        setPrgWindow(0, 0, 0);
+        return;
+    }
+    int bankCount = (int)(prgRam.size() / PRG_WINDOW_SIZE);
+    int bank = maskBank(mmc5PrgRegs[0] & 0x7F, bankCount);
+    bool writable = (mmc5PrgRamProtect1 == 2 && mmc5PrgRamProtect2 == 1);
+    setPrgWindow(0, &prgRam[(size_t)bank * PRG_WINDOW_SIZE],
+                 writable ? &prgRam[(size_t)bank * PRG_WINDOW_SIZE] : 0);
+}
+
+void Cartridge::mapMmc5Prg() {
+    int ramBanks = (int)(prgRam.size() / PRG_WINDOW_SIZE);
+    int romBanks = (int)(prgRom.size() / PRG_WINDOW_SIZE);
+    if (romBanks <= 0) {
+        return;
+    }
+    int mode = mmc5PrgMode & 3;
+    if (mode == 0) {
+        int bank32 = maskBank((mmc5PrgRegs[4] >> 2) & 0x1F, romBanks / 4);
+        for (int i = 0; i < 4; i++) {
+            size_t offset = (size_t)bank32 * 32768 + (size_t)i * PRG_WINDOW_SIZE;
+            if (offset + PRG_WINDOW_SIZE <= prgRom.size()) {
+                setPrgWindow(1 + i, &prgRom[offset], 0);
+            }
+        }
+        return;
+    }
+
+    int isRam[4];
+    int bankIndex[4];
+    size_t byteOffset[4];
+    for (int i = 0; i < 4; i++) {
+        isRam[i] = 0;
+        bankIndex[i] = 0;
+        byteOffset[i] = 0;
+    }
+
+    if (mode == 1) {
+        int regA = mmc5PrgRegs[2];
+        int regB = mmc5PrgRegs[4];
+        isRam[0] = ((regA & 0x80) == 0 && ramBanks > 0) ? 1 : 0;
+        isRam[1] = isRam[0];
+        bankIndex[0] = maskBank((regA >> 1) & 0x3F, isRam[0] ? ramBanks / 2 : romBanks / 2);
+        byteOffset[0] = (size_t)bankIndex[0] * 16384;
+        byteOffset[1] = byteOffset[0] + PRG_WINDOW_SIZE;
+        bankIndex[2] = maskBank((regB >> 1) & 0x3F, romBanks / 2);
+        byteOffset[2] = (size_t)bankIndex[2] * 16384;
+        byteOffset[3] = byteOffset[2] + PRG_WINDOW_SIZE;
+    } else if (mode == 2) {
+        int regA = mmc5PrgRegs[2];
+        int regB = mmc5PrgRegs[3];
+        int regC = mmc5PrgRegs[4];
+        isRam[0] = ((regA & 0x80) == 0 && ramBanks > 0) ? 1 : 0;
+        isRam[1] = isRam[0];
+        bankIndex[0] = maskBank((regA >> 1) & 0x3F, isRam[0] ? ramBanks / 2 : romBanks / 2);
+        byteOffset[0] = (size_t)bankIndex[0] * 16384;
+        byteOffset[1] = byteOffset[0] + PRG_WINDOW_SIZE;
+        isRam[2] = ((regB & 0x80) == 0 && ramBanks > 0) ? 1 : 0;
+        bankIndex[2] = maskBank(regB & 0x7F, isRam[2] ? ramBanks : romBanks);
+        byteOffset[2] = (size_t)bankIndex[2] * PRG_WINDOW_SIZE;
+        bankIndex[3] = maskBank(regC & 0x7F, romBanks);
+        byteOffset[3] = (size_t)bankIndex[3] * PRG_WINDOW_SIZE;
+    } else {
+        for (int i = 0; i < 4; i++) {
+            int reg = mmc5PrgRegs[1 + i];
+            if (i < 3 && (reg & 0x80) == 0 && ramBanks > 0) {
+                isRam[i] = 1;
+                bankIndex[i] = maskBank(reg & 0x7F, ramBanks);
+                byteOffset[i] = (size_t)bankIndex[i] * PRG_WINDOW_SIZE;
+            } else {
+                bankIndex[i] = maskBank(reg & 0x7F, romBanks);
+                byteOffset[i] = (size_t)bankIndex[i] * PRG_WINDOW_SIZE;
+            }
+        }
+    }
+
+    bool ramWritable = (mmc5PrgRamProtect1 == 2 && mmc5PrgRamProtect2 == 1);
+    for (int i = 0; i < 4; i++) {
+        if (isRam[i]) {
+            if (byteOffset[i] + PRG_WINDOW_SIZE <= prgRam.size()) {
+                setPrgWindow(1 + i, &prgRam[byteOffset[i]],
+                             ramWritable ? &prgRam[byteOffset[i]] : 0);
+            }
+        } else if (byteOffset[i] + PRG_WINDOW_SIZE <= prgRom.size()) {
+            setPrgWindow(1 + i, &prgRom[byteOffset[i]], 0);
+        }
+    }
+}
+
+void Cartridge::mapMmc5ChrForAccess() {
+    if (mapper != 5) {
+        return;
+    }
+    for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+        setChrWindow(i, 0, 0);
+    }
+    const uint8_t *readBase = 0;
+    uint8_t *writeBase = 0;
+    int totalSize = 0;
+    if (chrRamEnabled) {
+        if (chrRam.empty()) {
+            return;
+        }
+        readBase = &chrRam[0];
+        writeBase = &chrRam[0];
+        totalSize = (int)chrRam.size();
+    } else {
+        if (chrRom.empty()) {
+            return;
+        }
+        readBase = &chrRom[0];
+        totalSize = (int)chrRom.size();
+    }
+    int bank1kCount = totalSize / 1024;
+    if (bank1kCount <= 0) {
+        return;
+    }
+
+    bool background = (ppuAccessType == PPU_ACCESS_BACKGROUND_PATTERN);
+    bool extended = background && !mmc5CurrentSplit && ((mmc5ExRamMode & 3) == 1);
+    bool split = background && mmc5CurrentSplit;
+    if (extended || split) {
+        int bank4 = 0;
+        if (split) {
+            bank4 = mmc5SplitBank;
+        } else {
+            bank4 = ((int)(mmc5ChrUpper & 0x03) << 6) | (int)(mmc5CurrentExtAttr & 0x3F);
+        }
+        int groupCount = bank1kCount / 4;
+        if (groupCount <= 0) {
+            return;
+        }
+        bank4 = maskBank(bank4, groupCount);
+        size_t base = (size_t)bank4 * 4096;
+        for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+            size_t offset = base + (size_t)(i & 3) * CHR_WINDOW_SIZE;
+            if (offset + CHR_WINDOW_SIZE <= (size_t)totalSize) {
+                setChrWindow(i, readBase + offset,
+                             writeBase != 0 ? writeBase + offset : 0);
+            }
+        }
+        return;
+    }
+
+    bool largeSprites = (ppu != 0 && (ppu->getCtrl() & 0x20) != 0);
+    bool backgroundSet = false;
+    if (ppuAccessType == PPU_ACCESS_DATA) {
+        backgroundSet = largeSprites && (mmc5LastChrSet != 0);
+    } else if (background) {
+        backgroundSet = largeSprites;
+    }
+    int setBase = backgroundSet ? 8 : 0;
+    int mode = mmc5ChrMode & 3;
+    for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+        int regIndex = 0;
+        int group = 1;
+        int sub = 0;
+        if (!backgroundSet) {
+            if (mode == 3) {
+                regIndex = i;
+                group = 1;
+                sub = 0;
+            } else if (mode == 2) {
+                regIndex = 1 + (i / 2) * 2;
+                group = 2;
+                sub = i & 1;
+            } else if (mode == 1) {
+                regIndex = (i < 4) ? 3 : 7;
+                group = 4;
+                sub = i & 3;
+            } else {
+                regIndex = 7;
+                group = 8;
+                sub = i & 7;
+            }
+        } else {
+            if (mode == 3) {
+                regIndex = 8 + (i & 3);
+                group = 1;
+                sub = 0;
+            } else if (mode == 2) {
+                regIndex = 9 + ((i & 3) / 2) * 2;
+                group = 2;
+                sub = i & 1;
+            } else if (mode == 1) {
+                regIndex = 11;
+                group = 4;
+                sub = i & 3;
+            } else {
+                regIndex = 11;
+                group = 8;
+                sub = i & 7;
+            }
+        }
+        int groupCount = bank1kCount / group;
+        if (groupCount <= 0) {
+            continue;
+        }
+        int bank = maskBank(mmc5ChrRegs[regIndex], groupCount);
+        size_t offset = ((size_t)bank * group + sub) * CHR_WINDOW_SIZE;
+        if (offset + CHR_WINDOW_SIZE <= (size_t)totalSize) {
+            setChrWindow(i, readBase + offset,
+                         writeBase != 0 ? writeBase + offset : 0);
+        }
+    }
+}
+
+void Cartridge::mapMmc5Banks() {
+    mapMmc5PrgRam();
+    mapMmc5Prg();
+    mapMmc5ChrForAccess();
+}
+
+void Cartridge::setAccessType(PpuAccessType type) {
+    ppuAccessType = type;
+    if (mapper == 5) {
+        mapMmc5ChrForAccess();
+    }
+}
+
+void Cartridge::writeMmc5Pulse(int channel, int reg, uint8_t value) {
+    if (channel < 0 || channel > 1) {
+        return;
+    }
+    Mmc5Pulse &pulse = mmc5Pulses[channel];
+    if (reg == 0) {
+        pulse.duty = (value >> 6) & 3;
+        pulse.halt = (value & 0x20) != 0;
+        pulse.constantVolume = (value & 0x10) != 0;
+        pulse.volume = value & 0x0F;
+        pulse.envelopeStart = true;
+    } else if (reg == 2) {
+        pulse.timerValue = (pulse.timerValue & 0x700) | value;
+        pulse.timer = (pulse.timerValue + 1) * 2;
+    } else if (reg == 3) {
+        pulse.timerValue = (pulse.timerValue & 0x0FF) | ((value & 0x07) << 8);
+        pulse.timer = (pulse.timerValue + 1) * 2;
+        if (pulse.lengthEnabled) {
+            pulse.length = MMC5_LENGTH_TABLE[(value >> 3) & 0x1F];
+        }
+        pulse.envelopeStart = true;
+    }
+}
+
+void Cartridge::clockMmc5Audio() {
+    mmc5AudioCounter++;
+    for (int i = 0; i < 2; i++) {
+        Mmc5Pulse &pulse = mmc5Pulses[i];
+        if (pulse.timer > 0) {
+            pulse.timer--;
+        }
+        if (pulse.timer == 0) {
+            pulse.timer = (pulse.timerValue + 1) * 2;
+            pulse.sequence = (pulse.sequence + 1) & 7;
+        }
+        if ((mmc5AudioCounter % 7424) == 0) {
+            if (pulse.envelopeStart) {
+                pulse.envelopeStart = false;
+                pulse.envelopeDecay = 15;
+                pulse.envelopeDivider = pulse.volume;
+            } else if (pulse.envelopeDivider == 0) {
+                pulse.envelopeDivider = pulse.volume;
+                if (pulse.envelopeDecay > 0) {
+                    pulse.envelopeDecay--;
+                } else if (pulse.halt) {
+                    pulse.envelopeDecay = 15;
+                }
+            } else {
+                pulse.envelopeDivider--;
+            }
+            if (pulse.length > 0 && !pulse.halt) {
+                pulse.length--;
+            }
+        }
+    }
+}
+
+float Cartridge::getExpansionAudioMix() const {
+    if (mapper != 5) {
+        return 0.0f;
+    }
+    int pulseValue = 0;
+    for (int i = 0; i < 2; i++) {
+        const Mmc5Pulse &pulse = mmc5Pulses[i];
+        if (pulse.length > 0) {
+            int volume = pulse.constantVolume ? pulse.volume : pulse.envelopeDecay;
+            if (MMC5_DUTY_TABLE[pulse.duty & 3][pulse.sequence & 7]) {
+                pulseValue += volume;
+            }
+        }
+    }
+    float output = 0.0f;
+    if (pulseValue > 0) {
+        output -= ApuNes::pulseMixValue(pulseValue);
+    }
+    int pcm = mmc5PcmValue;
+    if (pcm > 0) {
+        output -= ApuNes::tndMixValue((pcm * 202) / 255);
+    }
+    return output;
+}
+
+uint8_t Cartridge::readMmc5Register(uint16_t address) {
+    if (address == 0x5010) {
+        // Bit 0 reads 0 for the letterless MMC5; bit 7 reports a pending PCM IRQ.
+        uint8_t value = (uint8_t)((mmc5PcmIrqTrip && mmc5PcmIrqEnable) ? 0x80 : 0);
+        mmc5PcmIrqTrip = false;
+        updateIrqLine();
+        return value;
+    }
+    if (address == 0x5015) {
+        uint8_t value = 0;
+        if (mmc5Pulses[0].length > 0) {
+            value |= 0x01;
+        }
+        if (mmc5Pulses[1].length > 0) {
+            value |= 0x02;
+        }
+        return value;
+    }
+    if (address == 0x5204) {
+        uint8_t value = (uint8_t)((mmc5IrqPending ? 0x80 : 0) |
+                                  (mmc5InFrame ? 0x40 : 0));
+        mmc5IrqPending = false;
+        updateIrqLine();
+        return value;
+    }
+    if (address == 0x5205) {
+        return (uint8_t)(mmc5Product & 0xFF);
+    }
+    if (address == 0x5206) {
+        return (uint8_t)(mmc5Product >> 8);
+    }
+    if (address >= 0x5C00 && address <= 0x5FFF) {
+        if ((mmc5ExRamMode & 3) >= 2) {
+            return mmc5ExRam[address & 0x03FF];
+        }
+        return 0;
+    }
+    return 0;
+}
+
+void Cartridge::writeMmc5Register(uint16_t address, uint8_t value) {
+    if (address >= 0x5000 && address <= 0x5007) {
+        writeMmc5Pulse((address >= 0x5004) ? 1 : 0, (int)(address & 3), value);
+        return;
+    }
+    if (address == 0x5010) {
+        mmc5PcmMode = value & 1;
+        mmc5PcmIrqEnable = (value & 0x80) != 0;
+        updateIrqLine();
+        return;
+    }
+    if (address == 0x5011) {
+        if (mmc5PcmMode == 0) {
+            if (value == 0) {
+                mmc5PcmIrqTrip = true;
+            } else {
+                mmc5PcmIrqTrip = false;
+                mmc5PcmValue = value;
+            }
+            updateIrqLine();
+        }
+        return;
+    }
+    if (address == 0x5015) {
+        for (int i = 0; i < 2; i++) {
+            mmc5Pulses[i].lengthEnabled = (value & (1 << i)) != 0;
+            if (!mmc5Pulses[i].lengthEnabled) {
+                mmc5Pulses[i].length = 0;
+            }
+        }
+        return;
+    }
+    if (address == 0x5100) {
+        mmc5PrgMode = value & 3;
+        mapMmc5Prg();
+        return;
+    }
+    if (address == 0x5101) {
+        mmc5ChrMode = value & 3;
+        mapMmc5ChrForAccess();
+        return;
+    }
+    if (address == 0x5102) {
+        mmc5PrgRamProtect1 = value & 3;
+        mapMmc5PrgRam();
+        mapMmc5Prg();
+        return;
+    }
+    if (address == 0x5103) {
+        mmc5PrgRamProtect2 = value & 3;
+        mapMmc5PrgRam();
+        mapMmc5Prg();
+        return;
+    }
+    if (address == 0x5104) {
+        mmc5ExRamMode = value & 3;
+        mmc5ExRamWritten = true;
+        return;
+    }
+    if (address == 0x5105) {
+        mmc5NametableMap = value;
+        return;
+    }
+    if (address == 0x5106) {
+        mmc5FillTile = value;
+        return;
+    }
+    if (address == 0x5107) {
+        mmc5FillAttr = value & 3;
+        return;
+    }
+    if (address >= 0x5113 && address <= 0x5117) {
+        mmc5PrgRegs[address - 0x5113] = value;
+        if (address == 0x5113) {
+            mapMmc5PrgRam();
+        } else {
+            mapMmc5Prg();
+        }
+        return;
+    }
+    if (address >= 0x5120 && address <= 0x512B) {
+        int index = (int)(address - 0x5120);
+        mmc5ChrRegs[index] = value;
+        mmc5LastChrSet = (index >= 8) ? 1 : 0;
+        mapMmc5ChrForAccess();
+        return;
+    }
+    if (address == 0x5130) {
+        mmc5ChrUpper = value & 3;
+        mapMmc5ChrForAccess();
+        return;
+    }
+    if (address == 0x5200) {
+        mmc5SplitMode = value;
+        return;
+    }
+    if (address == 0x5201) {
+        mmc5SplitScroll = value;
+        return;
+    }
+    if (address == 0x5202) {
+        mmc5SplitBank = value;
+        return;
+    }
+    if (address == 0x5203) {
+        mmc5IrqCompare = value;
+        return;
+    }
+    if (address == 0x5204) {
+        mmc5IrqEnabled = (value & 0x80) != 0;
+        updateIrqLine();
+        return;
+    }
+    if (address == 0x5205) {
+        mmc5Multiplicand = value;
+        mmc5Product = (uint16_t)(mmc5Multiplicand * mmc5Multiplier);
+        return;
+    }
+    if (address == 0x5206) {
+        mmc5Multiplier = value;
+        mmc5Product = (uint16_t)(mmc5Multiplicand * mmc5Multiplier);
+        return;
+    }
+    if (address >= 0x5C00 && address <= 0x5FFF) {
+        bool allowed = false;
+        if ((mmc5ExRamMode & 3) == 2) {
+            allowed = true;
+        } else if ((mmc5ExRamMode & 3) <= 1) {
+            // Modes 0 and 1 only accept CPU writes while the PPU is rendering.
+            if (ppu != 0) {
+                int line = ppu->getScanline();
+                allowed = line >= 0 && line < 240;
+            }
+        }
+        if (allowed) {
+            mmc5ExRam[address & 0x03FF] = value;
+        }
+    }
+}
+
+bool Cartridge::readMmc5Nametable(uint16_t address, uint8_t *value) {
+    if (value == 0) {
+        return false;
+    }
+    uint16_t offset = (uint16_t)(address & 0x0FFF);
+    int quadrant = (offset >> 10) & 3;
+
+    if (ppuAccessType == PPU_ACCESS_BACKGROUND_NAMETABLE) {
+        int line = (ppu != 0) ? ppu->getScanline() : 0;
+        int dot = (ppu != 0) ? ppu->getDot() : 0;
+        int column = (int)(offset & 0x1F);
+        if (dot >= 1 && dot <= 256) {
+            column = (dot - 1) / 8;
+        } else if (dot >= 321 && dot <= 336) {
+            column = ((dot - 321) / 8) & 0x1F;
+        }
+        int threshold = mmc5SplitMode & 0x1F;
+        bool splitEnabled = ((mmc5SplitMode & 0x80) != 0) &&
+                            ((mmc5ExRamMode & 3) < 2) && ppu != 0 &&
+                            ppu->isRenderingEnabled();
+        bool inSplit = splitEnabled &&
+                       (((mmc5SplitMode & 0x40) != 0) ? (column >= threshold)
+                                                      : (column < threshold));
+        if (inSplit) {
+            int row = (line + (int)mmc5SplitScroll) / 8;
+            row %= 30;
+            if (row < 0) {
+                row += 30;
+            }
+            mmc5CurrentSplit = true;
+            mmc5CurrentSplitRow = row;
+            mmc5CurrentSplitColumn = column & 0x1F;
+            *value = mmc5ExRam[row * 32 + (column & 0x1F)];
+            return true;
+        }
+        mmc5CurrentSplit = false;
+        if ((mmc5ExRamMode & 3) == 1) {
+            mmc5CurrentExtAttr = mmc5ExRam[offset & 0x03FF];
+        }
+    } else if (ppuAccessType == PPU_ACCESS_BACKGROUND_ATTRIBUTE && mmc5CurrentSplit) {
+        int row = mmc5CurrentSplitRow;
+        int column = mmc5CurrentSplitColumn;
+        *value = mmc5ExRam[0x03C0 + (row / 4) * 8 + (column / 4)];
+        return true;
+    }
+
+    if (ppuAccessType == PPU_ACCESS_BACKGROUND_ATTRIBUTE &&
+        (mmc5ExRamMode & 3) == 1 && !mmc5CurrentSplit) {
+        uint8_t palette = (uint8_t)((mmc5CurrentExtAttr >> 6) & 3);
+        *value = (uint8_t)(palette * 0x55);
+        return true;
+    }
+
+    int source = (mmc5NametableMap >> (quadrant * 2)) & 3;
+    if (source == 0 || source == 1) {
+        if (ppu != 0) {
+            *value = ppu->readCiram((uint16_t)(source * 0x0400 + (offset & 0x03FF)));
+        } else {
+            *value = 0;
+        }
+    } else if (source == 2) {
+        if ((mmc5ExRamMode & 3) >= 2) {
+            *value = 0;
+        } else {
+            *value = mmc5ExRam[offset & 0x03FF];
+        }
+    } else {
+        if (ppuAccessType == PPU_ACCESS_BACKGROUND_ATTRIBUTE) {
+            uint8_t palette = mmc5FillAttr & 3;
+            *value = (uint8_t)(palette * 0x55);
+        } else {
+            *value = mmc5FillTile;
+        }
+    }
+    return true;
+}
+
+bool Cartridge::writeMmc5Nametable(uint16_t address, uint8_t value) {
+    uint16_t offset = (uint16_t)(address & 0x0FFF);
+    int quadrant = (offset >> 10) & 3;
+    int source = (mmc5NametableMap >> (quadrant * 2)) & 3;
+    if (source == 0 || source == 1) {
+        if (ppu != 0) {
+            ppu->writeCiram((uint16_t)(source * 0x0400 + (offset & 0x03FF)), value);
+        }
+    } else if (source == 2) {
+        if ((mmc5ExRamMode & 3) < 2) {
+            mmc5ExRam[offset & 0x03FF] = value;
+        }
+    }
+    return true;
+}
+
+bool Cartridge::readNametable(uint16_t address, uint8_t *value) {
+    if (mapper == 5) {
+        return readMmc5Nametable(address, value);
+    }
+    return false;
+}
+
+bool Cartridge::writeNametable(uint16_t address, uint8_t value) {
+    if (mapper == 5) {
+        return writeMmc5Nametable(address, value);
+    }
+    return false;
+}
+
+void Cartridge::updateMmc5Scanline() {
+    if (ppu == 0) {
+        return;
+    }
+    int line = ppu->getScanline();
+    if (line < 0 || line >= 240) {
+        if (mmc5InFrame) {
+            mmc5InFrame = false;
+            mmc5ScanlineCounter = 0;
+            mmc5LastScanline = -1;
+            if (mmc5IrqPending) {
+                mmc5IrqPending = false;
+                updateIrqLine();
+            }
+        }
+        return;
+    }
+    if (!ppu->isRenderingEnabled()) {
+        if (mmc5InFrame) {
+            mmc5InFrame = false;
+            mmc5ScanlineCounter = 0;
+            mmc5LastScanline = -1;
+            mmc5IrqPending = false;
+            updateIrqLine();
+        }
+        return;
+    }
+    if (line == mmc5LastScanline) {
+        return;
+    }
+    if (!mmc5InFrame) {
+        mmc5InFrame = true;
+        mmc5ScanlineCounter = 0;
+    } else {
+        mmc5ScanlineCounter++;
+        if (mmc5IrqCompare != 0 && mmc5ScanlineCounter == mmc5IrqCompare) {
+            mmc5IrqPending = true;
+            updateIrqLine();
+        }
+    }
+    mmc5LastScanline = line;
+}
+
 void Cartridge::observePpuAddress(uint16_t address) {
+    if (mapper == 5) {
+        updateMmc5Scanline();
+        return;
+    }
     if (mapper != 4) {
         return;
     }
@@ -676,6 +1411,15 @@ void Cartridge::observePpuAddress(uint16_t address) {
     mmc3A12High = true;
     if (wasLowLongEnough) {
         clockMmc3Irq();
+    }
+}
+
+void Cartridge::leadingEdge() {
+}
+
+void Cartridge::fallingEdge() {
+    if (mapper == 5) {
+        clockMmc5Audio();
     }
 }
 
@@ -701,6 +1445,7 @@ void Cartridge::initializeMapper() {
     mmc3PrgRamEnabled = true;
     mmc3PrgRamWriteProtect = false;
     irqLine = false;
+    resetMmc5State();
     switch (mapper) {
     case 0:
         mapNromBanks();
@@ -716,6 +1461,9 @@ void Cartridge::initializeMapper() {
         break;
     case 4:
         mapMmc3Banks();
+        break;
+    case 5:
+        mapMmc5Banks();
         break;
     case 7:
         mapAxromBanks();
@@ -802,6 +1550,9 @@ void Cartridge::mapperWrite(uint16_t address, uint8_t value, bool consecutive) {
             }
         }
         break;
+    case 5:
+        writeMmc5Register(address, value);
+        break;
     case 7:
         axromLatch = value;
         mapAxromBanks();
@@ -812,7 +1563,13 @@ void Cartridge::mapperWrite(uint16_t address, uint8_t value, bool consecutive) {
 }
 
 uint8_t Cartridge::read(uint16_t address) {
-    if (!loaded || address < PRG_BASE) {
+    if (!loaded) {
+        return 0;
+    }
+    if (mapper == 5 && address >= 0x5000 && address < 0x6000) {
+        return readMmc5Register(address);
+    }
+    if (address < PRG_BASE) {
         return 0;
     }
     int window = (int)((address - PRG_BASE) >> 13);
@@ -823,11 +1580,30 @@ uint8_t Cartridge::read(uint16_t address) {
     if (ptr == 0) {
         return 0;
     }
-    return ptr[(address - PRG_BASE) & 0x1FFF];
+    uint8_t value = ptr[(address - PRG_BASE) & 0x1FFF];
+    if (mapper == 5 && mmc5PcmMode != 0 && address >= 0x8000 && address < 0xC000) {
+        if (value == 0) {
+            mmc5PcmIrqTrip = true;
+        } else {
+            mmc5PcmIrqTrip = false;
+            mmc5PcmValue = value;
+        }
+        updateIrqLine();
+    }
+    return value;
 }
 
 void Cartridge::write(uint16_t address, uint8_t value) {
-    if (!loaded || address < PRG_BASE) {
+    if (!loaded) {
+        return;
+    }
+    if (address >= 0x4020 && address < PRG_BASE) {
+        if (mapper == 5) {
+            writeMmc5Register(address, value);
+        }
+        return;
+    }
+    if (address < PRG_BASE) {
         return;
     }
     bool consecutive = false;
@@ -838,6 +1614,16 @@ void Cartridge::write(uint16_t address, uint8_t value) {
         lastWriteValid = true;
     }
     if (address >= 0x8000) {
+        if (mapper == 5) {
+            int window = (int)((address - PRG_BASE) >> 13);
+            if (window >= 0 && window < PRG_WINDOW_COUNT) {
+                uint8_t *ptr = prgWindows[window].writePtr;
+                if (ptr != 0) {
+                    ptr[(address - PRG_BASE) & 0x1FFF] = value;
+                }
+            }
+            return;
+        }
         mapperWrite(address, value, consecutive);
         return;
     }

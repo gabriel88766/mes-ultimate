@@ -46,6 +46,8 @@ public:
     bool getWriteLatch() const;
     bool isWarmup() const;
     uint64_t getFrameCount() const;
+    uint8_t readCiram(uint16_t offset) const;
+    void writeCiram(uint16_t offset, uint8_t value);
     uint8_t getPixelIndex(int x, int y) const;
     uint8_t getPixelColor(int x, int y) const;
     const uint8_t *getFramebuffer() const;

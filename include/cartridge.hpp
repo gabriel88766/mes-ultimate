@@ -7,6 +7,7 @@
 #include "bus.hpp"
 #include "ppu_bus.hpp"
 #include "ppu_nes.hpp"
+#include "hardware.hpp"
 
 class Cartridge;
 
@@ -19,12 +20,14 @@ public:
     uint8_t read(uint16_t address);
     void write(uint16_t address, uint8_t value);
     void observeAddress(uint16_t address);
-
+    void setAccessType(PpuAccessType type);
+    bool readNametable(uint16_t address, uint8_t *value);
+    bool writeNametable(uint16_t address, uint8_t value);
 private:
     Cartridge *cartridge;
 };
 
-class Cartridge : public Bus {
+class Cartridge : public Bus, public Hardware {
 public:
     Cartridge();
     bool loadFile(const char *path);
@@ -43,9 +46,17 @@ public:
     uint8_t read(uint16_t address);
     void write(uint16_t address, uint8_t value);
     void observePpuAddress(uint16_t address);
+    void setAccessType(PpuAccessType type);
+    bool readNametable(uint16_t address, uint8_t *value);
+    bool writeNametable(uint16_t address, uint8_t value);
+    float getExpansionAudioMix() const;
 
     uint8_t readChr(uint16_t address) const;
     void writeChr(uint16_t address, uint8_t value);
+
+protected:
+    void leadingEdge();
+    void fallingEdge();
 
 private:
     enum {
@@ -130,4 +141,70 @@ private:
     void clockMmc3Irq();
     void updateIrqLine();
     uint64_t currentPpuDot() const;
+
+    struct Mmc5Pulse {
+        bool lengthEnabled;
+        bool halt;
+        bool constantVolume;
+        int volume;
+        int envelopeDivider;
+        int envelopeDecay;
+        bool envelopeStart;
+        int duty;
+        int timerValue;
+        int timer;
+        int sequence;
+        int length;
+    };
+
+    PpuAccessType ppuAccessType;
+    uint8_t mmc5PrgMode;
+    uint8_t mmc5ChrMode;
+    uint8_t mmc5PrgRamProtect1;
+    uint8_t mmc5PrgRamProtect2;
+    uint8_t mmc5ExRamMode;
+    bool mmc5ExRamWritten;
+    uint8_t mmc5NametableMap;
+    uint8_t mmc5FillTile;
+    uint8_t mmc5FillAttr;
+    uint8_t mmc5PrgRegs[5];
+    uint16_t mmc5ChrRegs[12];
+    uint8_t mmc5ChrUpper;
+    int mmc5LastChrSet;
+    uint8_t mmc5ExRam[1024];
+    uint8_t mmc5SplitMode;
+    uint8_t mmc5SplitScroll;
+    uint8_t mmc5SplitBank;
+    uint8_t mmc5IrqCompare;
+    bool mmc5IrqEnabled;
+    bool mmc5IrqPending;
+    bool mmc5InFrame;
+    int mmc5ScanlineCounter;
+    int mmc5LastScanline;
+    uint8_t mmc5Multiplicand;
+    uint8_t mmc5Multiplier;
+    uint16_t mmc5Product;
+    uint8_t mmc5CurrentExtAttr;
+    bool mmc5CurrentSplit;
+    int mmc5CurrentSplitRow;
+    int mmc5CurrentSplitColumn;
+    uint8_t mmc5PcmMode;
+    bool mmc5PcmIrqEnable;
+    bool mmc5PcmIrqTrip;
+    uint8_t mmc5PcmValue;
+    Mmc5Pulse mmc5Pulses[2];
+    uint32_t mmc5AudioCounter;
+
+    void resetMmc5State();
+    void mapMmc5Banks();
+    void mapMmc5PrgRam();
+    void mapMmc5Prg();
+    void mapMmc5ChrForAccess();
+    void writeMmc5Pulse(int channel, int reg, uint8_t value);
+    void clockMmc5Audio();
+    void updateMmc5Scanline();
+    uint8_t readMmc5Register(uint16_t address);
+    void writeMmc5Register(uint16_t address, uint8_t value);
+    bool readMmc5Nametable(uint16_t address, uint8_t *value);
+    bool writeMmc5Nametable(uint16_t address, uint8_t value);
 };

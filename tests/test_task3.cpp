@@ -400,6 +400,257 @@ static void testMapper4Mmc3() {
     checkEq(cart.readChr(0x0000), 0x42, "MMC3 CHR ROM writes ignored");
 }
 
+
+static void testMapper5Mmc5() {
+    // 512 KiB PRG (64 8 KiB banks), 512 KiB CHR (512 1 KiB banks).
+    std::vector<uint8_t> rom = makeMappedRom(32, 64, 5, 0x10, 0x20);
+    Cartridge cart;
+    check(cart.loadData(&rom[0], rom.size()), "load mapper 5 MMC5");
+    checkEq(cart.getMapper(), 5, "mapper 5 number");
+    check(cart.hasChrRam() == false, "MMC5 uses CHR ROM");
+    check(cart.hasPrgRam(), "MMC5 has PRG RAM");
+
+    // Power-up PRG mode 3. $5117 resets to $FF, selecting the last 8 KiB bank
+    // at $E000; $5114-$5116 reset to 0 (RAM/ROM toggle clear).
+    checkEq(cart.read(0xE000), 0x08, "MMC5 power-up last PRG bank at $E000");
+    checkEq(cart.read(0xFFE0), 0xEF, "MMC5 last PRG bank data +0x1FE0");
+
+    // PRG mode 3 bank registers $5114-$5117 need bit 7 set for ROM.
+    cart.write(0x5114, 0x85);
+    cart.write(0x5115, 0x82);
+    cart.write(0x5116, 0x83);
+    checkEq(cart.read(0x8000), 0x38, "MMC5 mode 3 $5114 selects PRG bank 5");
+    checkEq(cart.read(0xA000), 0x20, "MMC5 mode 3 $5115 selects PRG bank 2");
+    checkEq(cart.read(0xC000), 0x28, "MMC5 mode 3 $5116 selects PRG bank 3");
+    checkEq(cart.read(0xE000), 0x08, "MMC5 mode 3 $5117 last bank");
+
+    // Mode 2: $8000-$BFFF is one 16 KiB bank from $5115; $C000 and $E000
+    // remain independent 8 KiB banks.
+    cart.write(0x5100, 2);
+    cart.write(0x5115, 0x82);
+    checkEq(cart.read(0x8000), 0x20, "MMC5 mode 2 16K bank from $5115 at $8000");
+    checkEq(cart.read(0xA000), 0x28, "MMC5 mode 2 16K bank second half at $A000");
+    checkEq(cart.read(0xC000), 0x28, "MMC5 mode 2 $5116 at $C000");
+
+    // Mode 1: two 16 KiB banks; low register bit is ignored.
+    cart.write(0x5100, 1);
+    cart.write(0x5115, 0x83);
+    checkEq(cart.read(0x8000), 0x20, "MMC5 mode 1 16K bank $5115>>1 at $8000");
+    checkEq(cart.read(0xA000), 0x28, "MMC5 mode 1 16K bank second half");
+    checkEq(cart.read(0xC000), 0x00, "MMC5 mode 1 $5117 maps last 16K bank at $C000");
+
+    // Mode 0: 32 KiB bank selected by $5117 bits 6..2.
+    cart.write(0x5100, 0);
+    cart.write(0x5117, 0xBF);
+    checkEq(cart.read(0x8000), 0xF0, "MMC5 mode 0 32K bank from $5117 at $8000");
+    checkEq(cart.read(0xC000), 0x00, "MMC5 mode 0 32K bank second 16K at $C000");
+    checkEq(cart.read(0xE000), 0x08, "MMC5 mode 0 32K bank fourth 8K at $E000");
+    cart.write(0x5100, 3);
+
+    // PRG RAM protect: writes need $5102=2 and $5103=1.
+    cart.write(0x6000, 0x55);
+    checkEq(cart.read(0x6000), 0x00, "MMC5 PRG RAM protected after power-up");
+    cart.write(0x5102, 2);
+    cart.write(0x5103, 1);
+    cart.write(0x6000, 0x55);
+    checkEq(cart.read(0x6000), 0x55, "MMC5 PRG RAM writable when protect allows");
+    // $5114 with bit 7 clear maps PRG RAM into the $8000 window.
+    cart.write(0x5114, 0x00);
+    cart.write(0x8001, 0x66);
+    checkEq(cart.read(0x6001), 0x66, "MMC5 $5114 bit7 clear maps PRG RAM window");
+    checkEq(cart.read(0x8001), 0x66, "MMC5 PRG RAM read through PRG window");
+    cart.write(0x5102, 0);
+    cart.write(0x8002, 0x77);
+    checkEq(cart.read(0x6002), 0x00, "MMC5 protect blocks PRG RAM writes in ROM window too");
+    cart.write(0x5102, 2);
+
+    // CHR modes. Mode 3 (power-up default): eight independent 1 KiB banks.
+    cart.write(0x5101, 3);
+    cart.write(0x5120, 4);
+    cart.write(0x5121, 5);
+    cart.write(0x5122, 6);
+    cart.write(0x5123, 7);
+    cart.write(0x5124, 8);
+    cart.write(0x5125, 9);
+    cart.write(0x5126, 10);
+    cart.write(0x5127, 11);
+    cart.setAccessType(PPU_ACCESS_BACKGROUND_PATTERN);
+    checkEq(cart.readChr(0x0000), 0x24, "MMC5 1K CHR reg $5120 at $0000");
+    checkEq(cart.readChr(0x0400), 0x25, "MMC5 1K CHR reg $5121 at $0400");
+    checkEq(cart.readChr(0x0800), 0x26, "MMC5 1K CHR reg $5122 at $0800");
+    checkEq(cart.readChr(0x0C00), 0x27, "MMC5 1K CHR reg $5123 at $0C00");
+    checkEq(cart.readChr(0x1000), 0x28, "MMC5 1K CHR reg $5124 at $1000");
+    checkEq(cart.readChr(0x1400), 0x29, "MMC5 1K CHR reg $5125 at $1400");
+    checkEq(cart.readChr(0x1800), 0x2A, "MMC5 1K CHR reg $5126 at $1800");
+    checkEq(cart.readChr(0x1C00), 0x2B, "MMC5 1K CHR reg $5127 at $1C00");
+
+    // Mode 2: 2 KiB banks; register value is the 2 KiB bank number.
+    cart.write(0x5101, 2);
+    cart.write(0x5121, 10);
+    cart.write(0x5125, 11);
+    checkEq(cart.readChr(0x0000), 0x34, "MMC5 2K CHR $5121 at $0000");
+    checkEq(cart.readChr(0x0400), 0x35, "MMC5 2K CHR second 1K");
+    checkEq(cart.readChr(0x1000), 0x36, "MMC5 2K CHR $5125 at $1000");
+    checkEq(cart.readChr(0x1400), 0x37, "MMC5 2K CHR $5125 second 1K");
+
+    // Mode 1: 4 KiB banks.
+    cart.write(0x5101, 1);
+    cart.write(0x5123, 5);
+    cart.write(0x5127, 6);
+    checkEq(cart.readChr(0x0000), 0x34, "MMC5 4K CHR $5123 at $0000");
+    checkEq(cart.readChr(0x0800), 0x36, "MMC5 4K CHR $5123 second 2K");
+    checkEq(cart.readChr(0x1000), 0x38, "MMC5 4K CHR $5127 at $1000");
+    checkEq(cart.readChr(0x1C00), 0x3B, "MMC5 4K CHR $5127 end");
+
+    // Mode 0: one 8 KiB bank via $5127.
+    cart.write(0x5101, 0);
+    cart.write(0x5127, 2);
+    checkEq(cart.readChr(0x0000), 0x30, "MMC5 8K CHR $5127 at $0000");
+    checkEq(cart.readChr(0x1C00), 0x37, "MMC5 8K CHR $5127 at $1C00");
+
+    // Background registers $5128-$512B are used when 8x16 sprites are on.
+    PpuNes ppu;
+    ppu.setPpuBus(cart.getPpuBus());
+    ppu.setMirroring(cart.getMirroring());
+    cart.setPpu(&ppu);
+    while (ppu.isWarmup()) {
+        ppu.tick();
+    }
+    ppu.writeRegister(0x2000, 0x20);
+    cart.write(0x5101, 3);
+    cart.write(0x5120, 4);
+    cart.write(0x5128, 12);
+    cart.setAccessType(PPU_ACCESS_BACKGROUND_PATTERN);
+    checkEq(cart.readChr(0x0000), 0x2C, "MMC5 8x16 BG uses $5128 bank");
+    checkEq(cart.readChr(0x1000), 0x2C, "MMC5 8x16 BG $1000 uses same $5128 bank");
+    cart.setAccessType(PPU_ACCESS_SPRITE_PATTERN);
+    checkEq(cart.readChr(0x0000), 0x24, "MMC5 8x16 sprite uses $5120 bank");
+    // PPUDATA uses whichever register set was written most recently.
+    cart.setAccessType(PPU_ACCESS_DATA);
+    checkEq(cart.readChr(0x0000), 0x2C, "MMC5 PPUDATA uses last written BG register set");
+    cart.write(0x5120, 4);
+    checkEq(cart.readChr(0x0000), 0x24, "MMC5 PPUDATA uses last written sprite set");
+    ppu.writeRegister(0x2000, 0x00);
+
+    // Multiplier $5205/$5206.
+    cart.write(0x5205, 20);
+    cart.write(0x5206, 30);
+    checkEq(cart.read(0x5205), 0x58, "MMC5 multiplier product low byte");
+    checkEq(cart.read(0x5206), 0x02, "MMC5 multiplier product high byte");
+
+    // ExRAM modes and nametable mapping.
+    cart.write(0x5104, 2);
+    cart.write(0x5C00, 0xAB);
+    cart.write(0x5C10, 0xCD);
+    checkEq(cart.read(0x5C00), 0xAB, "MMC5 ExRAM mode 2 CPU read/write");
+    cart.write(0x5105, 0x02); // quadrant 0 -> ExRAM, others CIRAM 0
+    cart.write(0x5104, 0);
+    checkEq(cart.read(0x5C00), 0x00, "MMC5 ExRAM mode 0 CPU reads return 0");
+    uint8_t value = 0;
+    check(cart.readNametable(0x2000, &value), "MMC5 handles nametable read");
+    checkEq(value, 0xAB, "MMC5 nametable mapped to ExRAM");
+    cart.writeNametable(0x2010, 0xEF);
+    cart.write(0x5104, 2);
+    checkEq(cart.read(0x5C10), 0xEF, "MMC5 PPU write through mapped ExRAM");
+    cart.write(0x5104, 0);
+
+    // CIRAM page mapping.
+    ppu.writeCiram(0x0400 + 0x20, 0x77);
+    cart.write(0x5105, 0x01); // quadrant 0 -> CIRAM page 1
+    cart.readNametable(0x2020, &value);
+    checkEq(value, 0x77, "MMC5 nametable mapped to CIRAM page 1");
+    ppu.writeCiram(0x0020, 0x78);
+    cart.write(0x5105, 0x00); // quadrant 0 -> CIRAM page 0
+    cart.readNametable(0x2020, &value);
+    checkEq(value, 0x78, "MMC5 nametable mapped to CIRAM page 0");
+
+    // Fill mode tile and attribute.
+    cart.write(0x5105, 0x03);
+    cart.write(0x5106, 0x5A);
+    cart.write(0x5107, 2);
+    cart.setAccessType(PPU_ACCESS_BACKGROUND_NAMETABLE);
+    cart.readNametable(0x2000, &value);
+    checkEq(value, 0x5A, "MMC5 fill-mode nametable returns fill tile");
+    cart.setAccessType(PPU_ACCESS_BACKGROUND_ATTRIBUTE);
+    cart.readNametable(0x23C0, &value);
+    checkEq(value, 0xAA, "MMC5 fill-mode attribute returns replicated fill color");
+    cart.setAccessType(PPU_ACCESS_OTHER);
+    cart.writeNametable(0x2000, 0x12);
+    cart.setAccessType(PPU_ACCESS_BACKGROUND_NAMETABLE);
+    cart.readNametable(0x2000, &value);
+    checkEq(value, 0x5A, "MMC5 fill-mode nametable writes ignored");
+
+    // Extended attributes: mode 1 supplies palette from bits 6-7 and a 4 KiB
+    // CHR bank from bits 0-5 plus $5130 high bits.
+    cart.write(0x5104, 2);
+    cart.write(0x5C20, (uint8_t)((2 << 6) | 5));
+    cart.write(0x5104, 1);
+    cart.write(0x5105, 0x00);
+    cart.write(0x5130, 1);
+    cart.setAccessType(PPU_ACCESS_BACKGROUND_NAMETABLE);
+    cart.readNametable(0x2020, &value);
+    checkEq(value, 0x78, "MMC5 extended attr NT data comes from mapped CIRAM");
+    cart.setAccessType(PPU_ACCESS_BACKGROUND_ATTRIBUTE);
+    cart.readNametable(0x23C0, &value);
+    checkEq(value, 0xAA, "MMC5 extended attribute supplies palette 2");
+    cart.setAccessType(PPU_ACCESS_BACKGROUND_PATTERN);
+    checkEq(cart.readChr(0x0000), 0x34,
+            "MMC5 extended attribute selects 4K CHR bank 0x45");
+    cart.write(0x5104, 0);
+
+    // PCM status/IRQ and pulse status.
+    cart.setAccessType(PPU_ACCESS_OTHER);
+    IrqCapture capture;
+    capture.line = false;
+    cart.setIrqCallback([](void *ctx, bool asserted) {
+        static_cast<IrqCapture *>(ctx)->line = asserted;
+    }, &capture);
+    cart.write(0x5010, 0x80);
+    cart.write(0x5011, 0x40);
+    check(!capture.line, "MMC5 PCM nonzero write does not IRQ");
+    cart.write(0x5011, 0x00);
+    check(capture.line, "MMC5 PCM zero write asserts IRQ");
+    checkEq(cart.read(0x5010) & 0x80, 0x80, "MMC5 $5010 read reports PCM IRQ");
+    check(!capture.line, "MMC5 $5010 read acknowledges PCM IRQ");
+    checkEq(cart.read(0x5010) & 0x80, 0, "MMC5 PCM IRQ clear after acknowledge");
+    cart.write(0x5010, 0x81);
+    // Read-mode PCM: zero byte read from $8000-$BFFF trips IRQ and updates DAC.
+    cart.write(0x5100, 3);
+    cart.write(0x5114, 0x9E); // bank 30 first byte is 0x00
+    checkEq(cart.read(0x8000), 0x00, "MMC5 bank 30 first byte zero");
+    check(capture.line, "MMC5 PCM read-mode zero byte asserts IRQ");
+    cart.read(0x5010);
+    check(!capture.line, "MMC5 PCM read-mode IRQ acknowledged");
+    // Pulse status enable/length.
+    cart.write(0x5015, 0x03);
+    checkEq(cart.read(0x5015) & 3, 0, "MMC5 pulse status zero before length load");
+    cart.write(0x5000, 0xBF); // duty 2, halt, constant volume 15
+    cart.write(0x5002, 0x80);
+    cart.write(0x5003, 0x08); // length index 1 -> 254
+    checkEq(cart.read(0x5015) & 1, 1, "MMC5 pulse 1 status set after length load");
+    cart.write(0x5004, 0xBF);
+    cart.write(0x5006, 0x80);
+    cart.write(0x5007, 0x08);
+    checkEq(cart.read(0x5015) & 2, 2, "MMC5 pulse 2 status set after length load");
+    cart.write(0x5015, 0x00);
+    checkEq(cart.read(0x5015) & 3, 0, "MMC5 $5015 disable clears pulse lengths");
+
+    // MMC5 scanline IRQ from PPU scanline detection.
+    ppu.writeRegister(0x2001, 0x08);
+    cart.write(0x5203, 1);
+    cart.write(0x5204, 0x80);
+    capture.line = false;
+    for (int i = 0; i < 120000 && !capture.line; i++) {
+        ppu.tick();
+    }
+    check(capture.line, "MMC5 scanline IRQ asserts at compare line");
+    uint8_t status = cart.read(0x5204);
+    checkEq(status & 0x40, 0x40, "MMC5 $5204 in-frame flag set");
+    check(!capture.line, "MMC5 $5204 read acknowledges pending IRQ");
+    cart.write(0x5204, 0x00);
+}
+
+
 static void testMapper1Mmc1() {
     // 8 PRG banks of 16 KiB (128 KiB) and 4 CHR banks of 8 KiB (32 KiB).
     std::vector<uint8_t> rom = makeMappedRom(8, 4, 1, 0x10, 0x40);
@@ -572,6 +823,7 @@ int main() {
     testNrom256MirroringAndChrRam();
     testMapper1Mmc1();
     testMapper4Mmc3();
+    testMapper5Mmc5();
     testMapper2Uxrom();
     testMapper3Cnrom();
     testMapper7Axrom();

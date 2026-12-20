@@ -21,6 +21,9 @@ public:
     int getLengthCounter(int channel) const;
     int getDmcDac() const;
     bool getDmcIrq() const;
+    void setExpansionAudioCallback(float (*callback)(void *), void *context);
+    static float pulseMixValue(int value);
+    static float tndMixValue(int value);
     uint16_t getDmcAddress() const;
     int getDmcBytesRemaining() const;
     int getNoisePeriod() const;
@@ -177,6 +180,8 @@ private:
     double sampleAccumulator;
     double mixSum;
     int mixCount;
+    float (*expansionAudioCallback)(void *);
+    void *expansionAudioContext;
     float highPassState;
     float lowPassState;
     float previousMix;

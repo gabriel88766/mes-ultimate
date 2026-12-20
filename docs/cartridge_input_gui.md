@@ -1,6 +1,6 @@
 # Cartridge, controllers and Qt6 frontend
 
-## Cartridge (mappers 0, 1, 2, 3, 4, 7)
+## Cartridge (mappers 0, 1, 2, 3, 4, 5, 7)
 
 `Cartridge` in `include/cartridge.hpp` and `src/cartridge.cpp` implements a
 CPU `Bus` for the cartridge address space and exposes a `PpuBus` adapter for
@@ -8,10 +8,12 @@ pattern/CHR memory. It loads iNES files with `loadFile()` or in-memory iNES
 images with `loadData()`.
 
 Mapper numbers use the standard iNES header fields (flags 6 bits 4-7 and
-flags 7 bits 0-3). Implemented mappers are 0 (NROM), 1 (MMC1), 2 (UxROM),
-3 (CNROM), 4 (MMC3) and 7 (AxROM). Bank selects are masked to the physical bank count,
-which is a power of two, so selecting bank 10 on an 8-bank ROM selects
-bank 2.
+flags 7 bits 0-3). NES 2.0 extended mapper bits 8-11 are also folded into
+the mapper number, but other NES 2.0 header fields are not implemented.
+Implemented mappers are 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM),
+4 (MMC3), 5 (MMC5) and 7 (AxROM). Bank selects are masked to the physical
+bank count, which is a power of two, so selecting bank 10 on an 8-bank ROM
+selects bank 2.
 
 NROM (mapper 0) behaviour:
 
@@ -25,9 +27,8 @@ NROM (mapper 0) behaviour:
 - Nametable mirroring from iNES flags 6 bit 0: 0 selects vertical
   arrangement (`PPU_MIRROR_VERTICAL`), 1 selects horizontal arrangement
   (`PPU_MIRROR_HORIZONTAL`).
-- Header validation rejects missing `NES\x1A` magic, unsupported mappers
-  (including NES 2.0 extended mapper bits), missing PRG-ROM and truncated
-  files. `getError()` reports the reason.
+- Header validation rejects missing `NES\x1A` magic, unsupported mappers,
+  missing PRG-ROM and truncated files. `getError()` reports the reason.
 
 Writes to PRG-ROM and CHR-ROM are ignored; PRG-RAM and CHR-RAM are writable.
 
@@ -95,6 +96,44 @@ Mapper-4 (MMC3) behaviour:
   rather than sub-dot M2 filter timing, and the MMC3A/NEC alternate
   counter-zero behaviour and `$C001` consecutive-scanline glitch are not
   selected (plain mapper 4 uses normal behaviour).
+
+Mapper-5 (MMC5) behaviour:
+
+- PRG banking at `$5100` supports the four documented modes: a 32 KiB ROM
+  window, two 16 KiB windows, one 16 KiB plus two 8 KiB windows, and four
+  independent 8 KiB windows. `$5113` selects the 8 KiB PRG-RAM bank at
+  `$6000-$7FFF`; `$5114-$5117` select the switchable windows. In
+  `$5114-$5116`, bit 7 clear selects PRG-RAM and bit 7 set selects PRG-ROM;
+  `$5117` always selects ROM and resets to `$FF`.
+- `$5102`/`$5103` implement the two-write PRG-RAM protect sequence: RAM is
+  writable only when `$5102` is 2 and `$5103` is 1. The same write
+  protection applies to PRG-RAM mapped into `$8000-$DFFF`.
+- CHR banking at `$5101` supports 8, 4, 2 and 1 KiB modes through
+  `$5120-$512B`, with `$5130` supplying the upper CHR bank bits. With
+  8x16 sprites enabled, `$5120-$5127` select sprite banks and
+  `$5128-$512B` select background banks; `$2007` accesses use whichever
+  register set was written last.
+- 1 KiB of ExRAM at `$5C00-$5FFF` supports the four documented modes,
+  including use as nametable RAM, extended background attributes and
+  vertical split-screen data. `$5105` selects the nametable source for each
+  quadrant (CIRAM A/B, ExRAM or fill mode); `$5106`/`$5107` provide fill
+  tile and attribute values.
+- Scanline IRQ: `$5203` sets the compare value, `$5204` bit 7 enables the
+  IRQ and reading `$5204` acknowledges it. The in-frame flag and IRQ
+  counter follow visible rendering and are cleared outside the rendered
+  frame. A compare value of zero never matches.
+- The 8x8 multiplier writes `$5205` (multiplicand) and `$5206`
+  (multiplier) and reads a 16-bit product from the same registers.
+- MMC5 audio implements two pulse channels at `$5000-$5007` with the APU
+  duty/length/envelope units but no sweep, plus 8-bit PCM at `$5011`.
+  `$5010` selects PCM read/write mode and enables the PCM IRQ; `$5015`
+  enables pulse lengths and reports their status. Pulse and PCM output is
+  mixed with the APU through the cartridge expansion-audio callback.
+- The MMC5 pulse envelope and length units are clocked at the fixed
+  `CPU/7424` rate used by the MMC5 audio hardware, independently of the APU
+  frame sequencer.
+- Caveat: MMC5 CHR/ExRAM timing is modelled at PPU fetch granularity, and
+  the debug CHR output selected by `$F000` values of `$3F` is not exposed.
 
 Mapper-7 (AxROM) behaviour:
 
