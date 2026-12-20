@@ -812,6 +812,102 @@ static void testNmiIntegration() {
     checkEq(h.bus.read(0x0011), 0x00, "nmi handler ran to completion");
 }
 
+static void testPalRegion() {
+    PpuHarness h;
+    check(!h.ppu.isPal(), "PPU powers up in NTSC mode");
+    checkEq(h.ppu.getScanlinesPerFrame(), 262, "NTSC has 262 scanlines per frame");
+    h.skipWarmup();
+    checkEq(h.ppu.getScanline(), 261, "NTSC warmup ends on pre-render scanline 261");
+
+    h.ppu.setPal(true);
+    check(h.ppu.isPal(), "setPal(true) selects PAL");
+    checkEq(h.ppu.getScanlinesPerFrame(), 312, "PAL has 312 scanlines per frame");
+    checkEq(h.ppu.getScanline(), 0, "region switch restarts the frame at scanline 0");
+    checkEq(h.ppu.getDot(), 0, "region switch restarts the frame at dot 0");
+    check(!h.ppu.isNmiLine(), "NMI line is cleared by a region switch");
+
+    PpuHarness w;
+    w.ppu.setPal(true);
+    w.skipWarmup();
+    checkEq(w.ppu.getScanline(), 311, "PAL warmup ends on pre-render scanline 311");
+
+    uint64_t f = h.ppu.getFrameCount();
+    uint64_t ticks = 0;
+    while (h.ppu.getFrameCount() == f) {
+        h.ppu.tick();
+        ticks++;
+    }
+    checkEq(ticks, 341 * 312, "PAL frame has 312 scanlines");
+
+    h.ppu.writeRegister(0x2001, 0x08);
+    f = h.ppu.getFrameCount();
+    ticks = 0;
+    while (h.ppu.getFrameCount() == f) {
+        h.ppu.tick();
+        ticks++;
+    }
+    checkEq(ticks, 341 * 312, "PAL has no odd-frame short line");
+
+    // PAL VBlank is set at scanline 241 dot 1 and cleared at pre-render
+    // scanline 311 dot 1 (70 scanlines of vertical blanking after the set).
+    while (!(h.ppu.getScanline() == 241 && h.ppu.getDot() == 0)) {
+        h.ppu.tick();
+    }
+    check((h.ppu.getStatus() & 0x80) == 0, "PAL VBlank clear before scanline 241");
+    h.ppu.tick();
+    h.ppu.tick();
+    check((h.ppu.getStatus() & 0x80) != 0, "PAL VBlank set at scanline 241 dot 1");
+    while (!(h.ppu.getScanline() == 311 && h.ppu.getDot() == 0)) {
+        h.ppu.tick();
+    }
+    check((h.ppu.getStatus() & 0x80) != 0, "PAL VBlank stays set through scanline 310");
+    h.ppu.tick();
+    check((h.ppu.getStatus() & 0x80) != 0, "PAL VBlank still set at scanline 311 dot 0");
+    h.ppu.tick();
+    check((h.ppu.getStatus() & 0x80) == 0, "PAL VBlank cleared at scanline 311 dot 1");
+
+    // Switching PAL -> NTSC while on a scanline that does not exist in NTSC
+    // must not leave the sequencer outside the NTSC range.
+    while (!(h.ppu.getScanline() == 300 && h.ppu.getDot() == 0)) {
+        h.ppu.tick();
+    }
+    h.ppu.setPal(false);
+    check(!h.ppu.isPal(), "setPal(false) selects NTSC");
+    checkEq(h.ppu.getScanlinesPerFrame(), 262, "NTSC scanline count restored");
+    checkEq(h.ppu.getScanline(), 0, "PAL-only scanline normalized on NTSC switch");
+    checkEq(h.ppu.getDot(), 0, "dot normalized on NTSC switch");
+    f = h.ppu.getFrameCount();
+    ticks = 0;
+    while (h.ppu.getFrameCount() == f) {
+        h.ppu.tick();
+        ticks++;
+    }
+    checkEq(ticks, 341 * 262 - 1, "NTSC odd rendered frame skips one tick after switch");
+
+    // PAL OAM refresh: during scanlines 265-310 with rendering enabled, the
+    // OAM address advances once every two dots (not at dot 0).
+    PpuHarness p;
+    p.ppu.setPal(true);
+    p.skipWarmup();
+    p.ppu.writeRegister(0x2001, 0x08);
+    while (!(p.ppu.getScanline() == 264 && p.ppu.getDot() == 340)) {
+        p.ppu.tick();
+    }
+    checkEq(p.ppu.getOamAddr(), 0, "PAL OAM refresh inactive before scanline 265");
+    while (!(p.ppu.getScanline() == 265 && p.ppu.getDot() == 20)) {
+        p.ppu.tick();
+    }
+    check(p.ppu.getOamAddr() > 0, "PAL OAM refresh advances OAMADDR during scanlines 265-310");
+
+    PpuHarness off;
+    off.ppu.setPal(true);
+    off.skipWarmup();
+    while (!(off.ppu.getScanline() == 265 && off.ppu.getDot() == 20)) {
+        off.ppu.tick();
+    }
+    checkEq(off.ppu.getOamAddr(), 0, "PAL OAM refresh requires rendering enabled");
+}
+
 static void testOddFrameSkipWithTicks() {
     PpuHarness h;
     h.skipWarmup();
@@ -1040,6 +1136,7 @@ int main() {
     testOamDmaTimingAndTransfer();
     testOamDmaBothParities();
     testNmiIntegration();
+    testPalRegion();
     testOddFrameSkipWithTicks();
     testFineXScrollAndWrapping();
     testSpriteAttributesClippingAnd8x16();

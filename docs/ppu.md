@@ -1,6 +1,6 @@
 # NES PPU, CPU bus and OAM DMA
 
-The NTSC NES PPU logic is implemented in `include/ppu_nes.hpp` and
+The NTSC/PAL NES PPU logic is implemented in `include/ppu_nes.hpp` and
 `src/ppu_nes.cpp`. The CPU memory map and OAM DMA controller live in
 `include/nes_bus.hpp`, `src/nes_bus.cpp`, `include/oam_dma.hpp` and
 `src/oam_dma.cpp`. No display backend is included; a rendered 256x240
@@ -9,17 +9,50 @@ framebuffer and lookup helpers are kept for logic tests.
 ## Clocking and frame timing
 
 - `PpuNes` is a `Hardware` component: use divider 4 on the NTSC master clock
-  (three PPU dots per CPU cycle) and call `tick()` or clock it through
-  `MasterClock`.
-- Frames contain 262 scanlines of 341 dots. Reset starts at scanline 0, dot 0.
-- VBlank is set at scanline 241, dot 1 and cleared, together with the sprite
-  0 hit and overflow flags, at scanline 261, dot 1.
-- On odd frames, when rendering is enabled at pre-render dot 339, dot 340 is
-  skipped and the frame is one tick shorter. The even/odd flag toggles every
-  frame regardless of rendering state.
+  (21.477272 MHz, three PPU dots per CPU cycle) and divider 5 on the PAL
+  master clock (26.601712 MHz, giving 341 dots of five master clocks each).
+  Give the CPU, APU, cartridge and DMA divider 12 on NTSC or 16 on PAL.
+- Frames contain 262 scanlines of 341 dots on NTSC and 312 scanlines of 341
+  dots on PAL. Reset starts at scanline 0, dot 0.
+- VBlank is set at scanline 241, dot 1 in both regions. It is cleared,
+  together with the sprite 0 hit and overflow flags, at pre-render dot 1
+  (scanline 261 on NTSC, scanline 311 on PAL). PAL therefore has 70
+  scanlines of vertical blanking after the set, while NTSC has 20.
+- On odd NTSC frames, when rendering is enabled at pre-render dot 339, dot
+  340 is skipped and the frame is one tick shorter (the NTSC even/odd flag
+  toggles every frame regardless of rendering state). PAL has no short line:
+  every PAL frame is 312 * 341 dots long, and the even/odd flag is still
+  tracked.
+- `setPal(true/false)` selects PAL (2C07) or NTSC (2C02) timing.
+  `isPal()` and `getScanlinesPerFrame()` expose the active configuration.
+  Calling `setPal()` with the current region is a no-op. A region change
+  restarts the frame at scanline 0, dot 0 and clears VBlank/sprite flags (and
+  deasserts NMI) so that a scanline from the previous region (for example
+  PAL scanlines 262-311, which do not exist on NTSC) can never leave the
+  sequencer outside the new frame range. Region switches are intended for
+  configuration or the temporary frontend toggle, not mid-frame software
+  tricks.
+- On PAL, while rendering is enabled (either background or sprites), OAM is
+  forcibly refreshed during scanlines 265 through 310: the OAM address
+  advances once every two dots except at dot 0. This models the 2C07 long
+  vblank OAM refresh, so OAM writes/DMA during the later part of PAL vblank
+  see the moving OAM address, while OAM does not decay during the remaining
+  vertical blanking when rendering stays enabled.
 - Register writes to `$2000`, `$2001`, `$2005` and `$2006` are ignored while
-  the PPU reset warmup is active. Warmup ends at pre-render dot 1. `$2002`,
-  `$2003`, `$2004` and `$2007` work immediately.
+  the PPU reset warmup is active. Warmup ends at pre-render dot 1 (scanline
+  261 NTSC / 311 PAL). `$2002`, `$2003`, `$2004` and `$2007` work
+  immediately.
+
+## Rendering and framebuffer
+
+- The 256x240 framebuffer is always drawn in full for both regions,
+  including the rows and columns that would be hidden by CRT overscan. PAL
+  overscan/border blanking is not applied to the framebuffer; adding an
+  optional overscan mask is left as a separate display feature.
+- The PAL picture still renders 240 active lines (nominally 239 plus the
+  top border line in analog PAL video) into the same 256x240 buffer, using
+  the standard background/sprite pipeline. PAL-specific pixel/aspect and
+  chroma phase details are outside the logical framebuffer model.
 
 ## Registers and PPU memory
 
@@ -92,7 +125,8 @@ framebuffer and lookup helpers are kept for logic tests.
 scroll registers, PPU memory mirrors, PPUDATA buffers/palette reads, OAM
 access rules, background and fine-X scrolling, odd-frame skipping, sprite
 rendering/priority/flips/clipping/8x16, sprite 0 hit, sprite overflow,
-nonzero OAMADDR evaluation, NES bus mapping, and OAM DMA timing/transfers
+nonzero OAMADDR evaluation, PAL/NTSC region switching, PAL frame length and
+VBlank timing, PAL OAM refresh, NES bus mapping, and OAM DMA timing/transfers
 for both start parities and NMI integration with the CPU. APU, write-delayed
 DMA and DMC/OAM collision tests live in `tests/test_apu.cpp`.
 
@@ -100,5 +134,6 @@ DMA and DMC/OAM collision tests live in `tests/test_apu.cpp`.
 
 - NESdev Wiki: PPU programmer reference, PPU rendering, PPU scrolling,
   PPU sprite evaluation, PPU sprite priority, PPU OAM, PPU frame timing,
-  PPU power up state, NMI, CPU memory map, Cycle reference chart
+  PPU power up state, NMI, CPU memory map, Cycle reference chart, PAL video,
+  Overscan, NTSC video
 - Task 2 source documents under `tmp/task2/`

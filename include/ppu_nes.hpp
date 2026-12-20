@@ -18,6 +18,8 @@ public:
     void setPpuBus(PpuBus *newBus);
     void setMirroring(PpuMirroring mode);
     void setNmiCallback(void (*callback)(void *, bool), void *context);
+    void setPal(bool value);
+    bool isPal() const;
     void reset();
     void tick();
 
@@ -30,6 +32,7 @@ public:
     void clearFrameReady();
     int getScanline() const;
     int getDot() const;
+    int getScanlinesPerFrame() const;
     uint8_t getCtrl() const;
     uint8_t getMask() const;
     uint8_t getStatus() const;
@@ -80,6 +83,12 @@ private:
 
     int scanline;
     int dot;
+
+    bool pal;
+    int scanlinesPerFrame;
+    int preRenderScanline;
+    int vblankScanline;
+    bool oddFrameSkipEnabled;
 
     bool vblankFlag;
     bool sprite0Hit;
@@ -151,8 +160,10 @@ private:
     void updateNmiLine();
     bool renderingActive(int line) const;
 
+    void applyRegion();
     void runDot();
     void runVisibleOrPreRender();
+    void runOamRefresh();
     void runBackgroundFetch();
     void runSpriteEvaluation();
     void runSpriteFetch();

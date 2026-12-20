@@ -46,6 +46,8 @@ PpuNes::PpuNes() {
     frameCount = 0;
     scanline = 0;
     dot = 0;
+    pal = false;
+    applyRegion();
     vblankFlag = false;
     sprite0Hit = false;
     spriteOverflow = false;
@@ -85,6 +87,43 @@ void PpuNes::setPpuBus(PpuBus *newBus) {
 
 void PpuNes::setMirroring(PpuMirroring mode) {
     mirroring = mode;
+}
+
+void PpuNes::applyRegion() {
+    if (pal) {
+        scanlinesPerFrame = 312;
+        preRenderScanline = 311;
+        vblankScanline = 241;
+        oddFrameSkipEnabled = false;
+    } else {
+        scanlinesPerFrame = 262;
+        preRenderScanline = 261;
+        vblankScanline = 241;
+        oddFrameSkipEnabled = true;
+    }
+}
+
+void PpuNes::setPal(bool value) {
+    if (pal == value) {
+        return;
+    }
+    pal = value;
+    applyRegion();
+    // A frame position from the previous region may not exist in the new one
+    // (PAL scanlines 262-311 have no NTSC equivalent), so restart at the top
+    // of the frame and clear the per-frame flags for consistent behaviour.
+    scanline = 0;
+    dot = 0;
+    vblankFlag = false;
+    sprite0Hit = false;
+    spriteOverflow = false;
+    pendingSprite0Hit = false;
+    suppressVblSet = false;
+    updateNmiLine();
+}
+
+bool PpuNes::isPal() const {
+    return pal;
 }
 
 void PpuNes::setNmiCallback(void (*callback)(void *, bool), void *context) {
@@ -156,7 +195,7 @@ bool PpuNes::renderingActive(int line) const {
     if (line >= 0 && line < 240) {
         return isRenderingEnabled();
     }
-    if (line == 261) {
+    if (line == preRenderScanline) {
         return isRenderingEnabled();
     }
     return false;
@@ -176,6 +215,10 @@ int PpuNes::getScanline() const {
 
 int PpuNes::getDot() const {
     return dot;
+}
+
+int PpuNes::getScanlinesPerFrame() const {
+    return scanlinesPerFrame;
 }
 
 uint8_t PpuNes::getCtrl() const {
@@ -405,7 +448,7 @@ uint8_t PpuNes::readRegister(uint16_t address) {
     uint8_t reg = (uint8_t)(address & 7);
     if (reg == 2) {
         uint8_t result = getStatus();
-        if (scanline == 241 && dot == 1) {
+        if (scanline == vblankScanline && dot == 1) {
             suppressVblSet = true;
         }
         if (vblankFlag) {
@@ -956,7 +999,7 @@ void PpuNes::runDot() {
         }
     }
 
-    if (scanline == 241 && dot == 1) {
+    if (scanline == vblankScanline && dot == 1) {
         if (suppressVblSet) {
             suppressVblSet = false;
         } else {
@@ -964,7 +1007,7 @@ void PpuNes::runDot() {
             updateNmiLine();
         }
     }
-    if (scanline == 261 && dot == 1) {
+    if (scanline == preRenderScanline && dot == 1) {
         vblankFlag = false;
         sprite0Hit = false;
         spriteOverflow = false;
@@ -974,8 +1017,25 @@ void PpuNes::runDot() {
         updateNmiLine();
     }
 
-    if (scanline < 240 || scanline == 261) {
+    runOamRefresh();
+
+    if (scanline < 240 || scanline == preRenderScanline) {
         runVisibleOrPreRender();
+    }
+}
+
+void PpuNes::runOamRefresh() {
+    // The PAL 2C07 forcibly refreshes OAM during scanlines 265 through 310
+    // while rendering is enabled, advancing the OAM address once every two
+    // dots except at dot 0.
+    if (!pal || !isRenderingEnabled()) {
+        return;
+    }
+    if (scanline < 265 || scanline > 310) {
+        return;
+    }
+    if (dot != 0 && (dot & 1) == 0) {
+        oamAddr = (uint8_t)(oamAddr + 1);
     }
 }
 
@@ -986,7 +1046,8 @@ void PpuNes::finishFrame() {
 }
 
 void PpuNes::advanceDot() {
-    if (scanline == 261 && dot == 339 && oddFrame && isRenderingEnabled()) {
+    if (oddFrameSkipEnabled && scanline == preRenderScanline && dot == 339 &&
+        oddFrame && isRenderingEnabled()) {
         scanline = 0;
         dot = 0;
         finishFrame();
@@ -996,7 +1057,7 @@ void PpuNes::advanceDot() {
     if (dot >= 341) {
         dot = 0;
         scanline++;
-        if (scanline >= 262) {
+        if (scanline >= scanlinesPerFrame) {
             scanline = 0;
             finishFrame();
         }

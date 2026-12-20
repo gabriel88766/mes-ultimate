@@ -63,8 +63,10 @@ private:
     int audioChannels;
     int timerId;
     uint8_t buttons;
+    bool pal;
 
     void setup();
+    void applyRegion();
     void setupAudio();
     void flushAudio();
     void captureFrame();
@@ -80,6 +82,7 @@ MainWindow::MainWindow(Cartridge *newCartridge) {
     audioChannels = 1;
     timerId = 0;
     buttons = 0;
+    pal = false;
     image = QImage(256, 240, QImage::Format_RGB888);
     image.fill(qRgb(0, 0, 0));
     setFocusPolicy(Qt::StrongFocus);
@@ -204,14 +207,20 @@ void MainWindow::flushAudio() {
     }
 }
 
+void MainWindow::applyRegion() {
+    ppu.setPal(pal);
+    apu.setPal(pal);
+    ppu.setDivider(pal ? 5 : 4);
+    cpu.setDivider(pal ? 16 : 12);
+    dma.setDivider(pal ? 16 : 12);
+    apu.setDivider(pal ? 16 : 12);
+}
+
 void MainWindow::setup() {
     setupAudio();
     cpu.setBus(&bus);
     apu.setSampleRate(audioSampleRate);
-    ppu.setDivider(4);
-    cpu.setDivider(12);
-    dma.setDivider(12);
-    apu.setDivider(12);
+    applyRegion();
     bus.setPpu(&ppu);
     bus.setApu(&apu);
     bus.setOamDma(&dma);
@@ -318,6 +327,14 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
         close();
         return;
     }
+    if (event->key() == Qt::Key_P) {
+        if (!event->isAutoRepeat()) {
+            pal = !pal;
+            applyRegion();
+            fprintf(stderr, "Video region: %s\n", pal ? "PAL" : "NTSC");
+        }
+        return;
+    }
     if (!event->isAutoRepeat()) {
         setKey(event->key(), true);
     }
@@ -344,10 +361,13 @@ void MainWindow::timerEvent(QTimerEvent *event) {
     if (nanoseconds <= 0) {
         return;
     }
-    // One NTSC master clock is about 21.477272 MHz; each loop iteration below
-    // advances one complete master clock cycle (leading + falling edge).
-    qint64 masterCycles = (nanoseconds * 21477272LL) / 1000000000LL;
-    const qint64 maxCatchUp = 357368LL * 3;
+    // One NTSC master clock is about 21.477272 MHz and one PAL master clock
+    // is about 26.601712 MHz; each loop iteration below advances one complete
+    // master clock cycle (leading + falling edge).
+    int64_t masterRate = pal ? 26601712LL : 21477272LL;
+    int64_t frameMasterCycles = pal ? 531960LL : 357368LL;
+    qint64 masterCycles = (nanoseconds * masterRate) / 1000000000LL;
+    const qint64 maxCatchUp = frameMasterCycles * 3;
     if (masterCycles > maxCatchUp) {
         masterCycles = maxCatchUp;
     }

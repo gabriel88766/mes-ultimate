@@ -15,7 +15,8 @@ registers, rendering, sprite behaviour, NES bus mapping and OAM DMA timing.
 standard controller reads. `test_apu` covers the APU channels, NTSC/PAL
 frame counter GET/PUT timing and region switching, noise/DMC period tables,
 mixer tables, NTSC/PAL audio sample generation and DMC DMA stall integration.
-The Qt6 frontend can be smoke-tested with:
+`test_ppu` additionally covers PPU PAL/NTSC region switching, PAL frame and
+VBlank timing and PAL OAM refresh. The Qt6 frontend can be smoke-tested with:
 
 ```sh
 ./build/mes_ultimate <rom.nes>
