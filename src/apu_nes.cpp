@@ -3,20 +3,37 @@
 #include <cmath>
 #include <cstring>
 
-static const int CPU_CLOCK_RATE = 1789773;
+static const int CPU_CLOCK_RATE_NTSC = 1789773;
+static const int CPU_CLOCK_RATE_PAL = 1662607;
 
 static const int LENGTH_TABLE[32] = {
     10, 254, 20, 2, 40, 4, 80, 6, 160, 8, 60, 10, 14, 12, 26, 14,
     12, 16, 24, 18, 48, 20, 96, 22, 192, 24, 72, 26, 16, 28, 32, 30
 };
 
-static const int NOISE_PERIOD_TABLE[16] = {
+static const int NOISE_PERIOD_TABLE_NTSC[16] = {
     4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068
 };
 
-static const int DMC_PERIOD_TABLE[16] = {
+static const int NOISE_PERIOD_TABLE_PAL[16] = {
+    4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778
+};
+
+static const int DMC_PERIOD_TABLE_NTSC[16] = {
     428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54
 };
+
+static const int DMC_PERIOD_TABLE_PAL[16] = {
+    398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78, 66, 50
+};
+
+static const int *noisePeriodTable(bool pal) {
+    return pal ? NOISE_PERIOD_TABLE_PAL : NOISE_PERIOD_TABLE_NTSC;
+}
+
+static const int *dmcPeriodTable(bool pal) {
+    return pal ? DMC_PERIOD_TABLE_PAL : DMC_PERIOD_TABLE_NTSC;
+}
 
 static const uint8_t DUTY_TABLE[4][8] = {
     {0, 1, 0, 0, 0, 0, 0, 0},
@@ -296,23 +313,25 @@ int ApuNes::Triangle::output() const {
     return TRIANGLE_TABLE[sequence & 0x1F];
 }
 
-void ApuNes::Noise::reset() {
+void ApuNes::Noise::reset(bool pal) {
     envelope.reset();
     length.reset();
-    period = NOISE_PERIOD_TABLE[0];
+    periodIndex = 0;
+    period = noisePeriodTable(pal)[0];
     timer = period;
     shiftRegister = 1;
     mode = false;
 }
 
-void ApuNes::Noise::writeRegister(int reg, uint8_t value) {
+void ApuNes::Noise::writeRegister(int reg, uint8_t value, bool pal) {
     switch (reg) {
     case 0:
         envelope.write(value);
         break;
     case 2:
         mode = (value & 0x80) != 0;
-        period = NOISE_PERIOD_TABLE[value & 0x0F];
+        periodIndex = value & 0x0F;
+        period = noisePeriodTable(pal)[periodIndex];
         break;
     case 3:
         length.load((value >> 3) & 0x1F);
@@ -346,11 +365,12 @@ int ApuNes::Noise::output() const {
     return envelope.output();
 }
 
-void ApuNes::Dmc::reset() {
+void ApuNes::Dmc::reset(bool pal) {
     irqEnabled = false;
     loop = false;
     irqFlag = false;
-    period = DMC_PERIOD_TABLE[0];
+    periodIndex = 0;
+    period = dmcPeriodTable(pal)[0];
     timer = period;
     dac = 0;
     shiftRegister = 0;
@@ -367,12 +387,13 @@ void ApuNes::Dmc::reset() {
     dmaRequestIsLoad = false;
 }
 
-void ApuNes::Dmc::writeRegister(int reg, uint8_t value) {
+void ApuNes::Dmc::writeRegister(int reg, uint8_t value, bool pal) {
     switch (reg) {
     case 0:
         irqEnabled = (value & 0x80) != 0;
         loop = (value & 0x40) != 0;
-        period = DMC_PERIOD_TABLE[value & 0x0F];
+        periodIndex = value & 0x0F;
+        period = dmcPeriodTable(pal)[periodIndex];
         if (!irqEnabled) {
             irqFlag = false;
         }
@@ -479,11 +500,12 @@ int ApuNes::Dmc::output() const {
 
 ApuNes::ApuNes() {
     ensureMixTables();
+    pal = false;
     pulse1.reset(true);
     pulse2.reset(false);
     triangle.reset();
-    noise.reset();
-    dmc.reset();
+    noise.reset(pal);
+    dmc.reset(pal);
     fiveStep = false;
     irqInhibit = false;
     frameIrq = false;
@@ -508,6 +530,50 @@ ApuNes::ApuNes() {
     irqContext = 0;
     irqLine = false;
     setSampleRate(sampleRate);
+    applyRegion();
+}
+
+void ApuNes::applyRegion() {
+    cpuClockRate = pal ? CPU_CLOCK_RATE_PAL : CPU_CLOCK_RATE_NTSC;
+    if (pal) {
+        frameQuarter1 = 4156;
+        frameHalf1 = 8313;
+        frameQuarter2 = 12469;
+        frameHalf2 = 16626;
+        frameFiveStepCycle = 20782;
+        frameFourStepWrap = 16627;
+        frameFiveStepWrap = 20783;
+    } else {
+        frameQuarter1 = 3728;
+        frameHalf1 = 7456;
+        frameQuarter2 = 11185;
+        frameHalf2 = 14914;
+        frameFiveStepCycle = 18640;
+        frameFourStepWrap = 14915;
+        frameFiveStepWrap = 18641;
+    }
+    noise.period = noisePeriodTable(pal)[noise.periodIndex];
+    if (noise.timer > noise.period) {
+        noise.timer = noise.period;
+    }
+    dmc.period = dmcPeriodTable(pal)[dmc.periodIndex];
+    if (dmc.timer > dmc.period) {
+        dmc.timer = dmc.period;
+    }
+    frameCycle = 0;
+    sampleAccumulator = 0.0;
+}
+
+void ApuNes::setPal(bool value) {
+    if (pal == value) {
+        return;
+    }
+    pal = value;
+    applyRegion();
+}
+
+bool ApuNes::isPal() const {
+    return pal;
 }
 
 void ApuNes::setIrqCallback(void (*callback)(void *, bool), void *context) {
@@ -703,11 +769,11 @@ void ApuNes::writeRegister(uint16_t address, uint8_t value) {
         return;
     }
     if (address >= 0x400C && address <= 0x400F) {
-        noise.writeRegister(address - 0x400C, value);
+        noise.writeRegister(address - 0x400C, value, pal);
         return;
     }
     if (address >= 0x4010 && address <= 0x4013) {
-        dmc.writeRegister(address - 0x4010, value);
+        dmc.writeRegister(address - 0x4010, value, pal);
         updateIrq();
         return;
     }
@@ -766,6 +832,18 @@ int ApuNes::getDmcBytesRemaining() const {
     return dmc.bytesRemaining;
 }
 
+int ApuNes::getNoisePeriod() const {
+    return noise.period;
+}
+
+int ApuNes::getDmcPeriod() const {
+    return dmc.period;
+}
+
+int ApuNes::getFrameCycle() const {
+    return frameCycle;
+}
+
 void ApuNes::leadingEdge() {
 }
 
@@ -788,32 +866,32 @@ void ApuNes::fallingEdge() {
     if (putPhase) {
         pulse1.clockTimer();
         pulse2.clockTimer();
-        if (frameCycle == 3728) {
+        if (frameCycle == frameQuarter1) {
             clockQuarterFrame();
-        } else if (frameCycle == 7456) {
+        } else if (frameCycle == frameHalf1) {
             clockHalfFrame();
-        } else if (frameCycle == 11185) {
+        } else if (frameCycle == frameQuarter2) {
             clockQuarterFrame();
-        } else if (!fiveStep && frameCycle == 14914) {
+        } else if (!fiveStep && frameCycle == frameHalf2) {
             clockHalfFrame();
             if (!irqInhibit) {
                 frameIrq = true;
             }
-        } else if (fiveStep && frameCycle == 18640) {
+        } else if (fiveStep && frameCycle == frameFiveStepCycle) {
             clockQuarterFrame();
             clockHalfFrame();
         }
         frameCycle++;
     } else {
-        if (!fiveStep && frameCycle == 14914 && !irqInhibit) {
+        if (!fiveStep && frameCycle == frameHalf2 && !irqInhibit) {
             frameIrq = true;
         }
-        if (!fiveStep && frameCycle == 14915) {
+        if (!fiveStep && frameCycle == frameFourStepWrap) {
             if (!irqInhibit) {
                 frameIrq = true;
             }
             frameCycle = 0;
-        } else if (fiveStep && frameCycle == 18641) {
+        } else if (fiveStep && frameCycle == frameFiveStepWrap) {
             frameCycle = 0;
         }
     }
@@ -824,8 +902,8 @@ void ApuNes::fallingEdge() {
     mixSum += mix;
     mixCount++;
     sampleAccumulator += sampleRate;
-    while (sampleAccumulator >= CPU_CLOCK_RATE) {
-        sampleAccumulator -= CPU_CLOCK_RATE;
+    while (sampleAccumulator >= cpuClockRate) {
+        sampleAccumulator -= cpuClockRate;
         updateFilters();
     }
 }

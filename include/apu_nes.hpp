@@ -6,6 +6,8 @@
 class ApuNes : public Hardware {
 public:
     ApuNes();
+    void setPal(bool value);
+    bool isPal() const;
     void setIrqCallback(void (*callback)(void *, bool), void *context);
     void setSampleRate(int rate);
     int getSampleRate() const;
@@ -21,6 +23,9 @@ public:
     bool getDmcIrq() const;
     uint16_t getDmcAddress() const;
     int getDmcBytesRemaining() const;
+    int getNoisePeriod() const;
+    int getDmcPeriod() const;
+    int getFrameCycle() const;
 
 protected:
     void leadingEdge();
@@ -100,11 +105,12 @@ private:
         Envelope envelope;
         LengthCounter length;
         int period;
+        int periodIndex;
         int timer;
         int shiftRegister;
         bool mode;
-        void reset();
-        void writeRegister(int reg, uint8_t value);
+        void reset(bool pal);
+        void writeRegister(int reg, uint8_t value, bool pal);
         void clockTimer();
         int output() const;
     };
@@ -114,6 +120,7 @@ private:
         bool loop;
         bool irqFlag;
         int period;
+        int periodIndex;
         int timer;
         int dac;
         int shiftRegister;
@@ -128,8 +135,8 @@ private:
         bool dmaRequested;
         bool dmaScheduled;
         bool dmaRequestIsLoad;
-        void reset();
-        void writeRegister(int reg, uint8_t value);
+        void reset(bool pal);
+        void writeRegister(int reg, uint8_t value, bool pal);
         void start();
         void stop();
         void restart(bool isLoad);
@@ -149,6 +156,15 @@ private:
     bool irqInhibit;
     bool frameIrq;
     int frameCycle;
+    int frameQuarter1;
+    int frameHalf1;
+    int frameQuarter2;
+    int frameHalf2;
+    int frameFiveStepCycle;
+    int frameFourStepWrap;
+    int frameFiveStepWrap;
+    bool pal;
+    int cpuClockRate;
     int frameResetDelay;
     bool frameResetPending;
     uint8_t frameResetValue;
@@ -171,6 +187,7 @@ private:
     bool irqLine;
 
     void updateIrq();
+    void applyRegion();
     void clockQuarterFrame();
     void clockHalfFrame();
     void applyFrameReset(uint8_t value);

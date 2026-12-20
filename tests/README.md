@@ -12,9 +12,10 @@ ctest --test-dir build --output-on-failure
 transactions and interrupt timing. `test_ppu` contains unit tests for PPU
 registers, rendering, sprite behaviour, NES bus mapping and OAM DMA timing.
 `test_task3` covers the mapper-0 iNES cartridge loader, CHR/PRG memory and
-standard controller reads. `test_apu` covers the APU channels, frame counter
-GET/PUT timing, mixer tables, audio sample generation and DMC DMA stall
-integration. The Qt6 frontend can be smoke-tested with:
+standard controller reads. `test_apu` covers the APU channels, NTSC/PAL
+frame counter GET/PUT timing and region switching, noise/DMC period tables,
+mixer tables, NTSC/PAL audio sample generation and DMC DMA stall integration.
+The Qt6 frontend can be smoke-tested with:
 
 ```sh
 ./build/mes_ultimate <rom.nes>

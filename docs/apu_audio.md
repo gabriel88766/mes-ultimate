@@ -7,9 +7,10 @@ in `src/main.cpp` and `src/oam_dma.cpp`.
 ## Clocking: CPU-rate APU with GET/PUT phases
 
 On NTSC the APU is clocked at the CPU rate: give `ApuNes` the same master
-clock divider as the CPU (12). Internally the APU derives its traditional
-APU-cycle timers (pulse timers, frame sequencer) by dividing CPU cycles by
-two. Triangle, noise and DMC timers run directly at the CPU rate.
+clock divider as the CPU (12). On PAL give it divider 16 (the PAL 2A07 CPU
+runs at 1,662,607 Hz). Internally the APU derives its traditional APU-cycle
+timers (pulse timers, frame sequencer) by dividing CPU cycles by two.
+Triangle, noise and DMC timers run directly at the CPU rate.
 
 Each CPU cycle is either a GET or a PUT half of an APU cycle:
 
@@ -30,17 +31,35 @@ effect 3 or 4 CPU cycles after the write depending on GET/PUT phase. In
 5-step mode (`$4017` bit 7 set) quarter- and half-frame clocks happen
 immediately when the reset takes effect.
 
-The frame sequencer runs on APU cycles:
+The frame sequencer runs on APU cycles. `ApuNes::setPal(true)` selects the
+PAL (2A07) table and `setPal(false)` selects the NTSC (2A03) table:
 
-- 4-step mode: quarter frame at 3728 PUT, half frame at 7456 PUT, quarter
-  frame at 11185 PUT, and half frame at 14914 PUT. The frame IRQ flag is set
-  at 14914 GET and again at 14914 PUT and the 14915 GET wrap when the inhibit
-  flag is clear; this three-phase window allows a `$4015` read to clear and
-  immediately re-set the flag on the boundary. The sequence wraps at 14915
-  GET (0/14915), giving one IRQ per 29830 CPU cycles.
-- 5-step mode: quarter at 3728 PUT, half at 7456 PUT, quarter at 11185 PUT,
-  no clock at 14914, quarter and half together at 18640 PUT, then wrap at
-  18641 GET. The frame IRQ flag is never set.
+- NTSC 4-step mode: quarter frame at 3728 PUT, half frame at 7456 PUT,
+  quarter frame at 11185 PUT, and half frame at 14914 PUT. The frame IRQ
+  flag is set at 14914 GET and again at 14914 PUT and the 14915 GET wrap when
+  the inhibit flag is clear; this three-phase window allows a `$4015` read to
+  clear and immediately re-set the flag on the boundary. The sequence wraps
+  at 14915 GET (0/14915), giving one IRQ per 29830 CPU cycles.
+- NTSC 5-step mode: quarter at 3728 PUT, half at 7456 PUT, quarter at 11185
+  PUT, no clock at 14914, quarter and half together at 18640 PUT, then wrap
+  at 18641 GET. The frame IRQ flag is never set.
+- PAL 4-step mode: quarter frame at 4156 PUT, half frame at 8313 PUT, quarter
+  frame at 12469 PUT, and half frame at 16626 PUT. The frame IRQ flag is set
+  at 16626 GET, 16626 PUT and the 16627 GET wrap, giving one IRQ per 33254
+  CPU cycles.
+- PAL 5-step mode: quarter at 4156 PUT, half at 8313 PUT, quarter at 12469
+  PUT, no clock at 16626, quarter and half together at 20782 PUT, then wrap
+  at 20783 GET. The frame IRQ flag is never set.
+
+Switching regions is intended for configuration or tests, not hot-swapping a
+running console. `setPal()` changes the frame-counter limits, the noise and
+DMC period tables (recomputed from the latched 4-bit period index and clamped
+if the current timer exceeded the new period), and the CPU clock rate used by
+the resampler. It resets `frameCycle` to 0 so a sequencer position from one
+region cannot skip the other region's wrap point, and resets the fractional
+sample accumulator. Calling `setPal()` with the current region does nothing.
+`isPal()`, `getFrameCycle()`, `getNoisePeriod()` and `getDmcPeriod()` expose
+the active configuration.
 
 Quarter-frame clocks update the pulse/noise envelopes and the triangle
 linear counter. Half-frame clocks update the pulse length counters, the
@@ -66,11 +85,17 @@ An IRQ callback registered through `ApuNes::setIrqCallback()` drives
 - **Noise**: 15-bit LFSR clocked by the 16-entry CPU-cycle period table,
   feedback from bits 0 and 1 (or bits 0 and 6 in periodic mode), length
   counter and volume envelope. The shift register powers up with value 1.
+  NTSC periods are `4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762,
+  1016, 2034, 4068`; PAL periods are `4, 8, 14, 30, 60, 88, 118, 148, 188,
+  236, 354, 472, 708, 944, 1890, 3778`.
 - **DMC**: rate timer from the 16-entry CPU-cycle period table, 8-bit output
   shift register/counter with the 8-clock silence cycle, 7-bit DAC, sample
   buffer, address/bytes-remaining counters, loop flag and IRQ flag. The
   output unit always runs; it waits for the current 8-clock cycle to end
-  before loading a buffered sample byte.
+  before loading a buffered sample byte. NTSC periods are `428, 380, 340,
+  320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54`; PAL periods
+  are `398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78,
+  66, 50`.
 
 ## Mixer
 
@@ -89,8 +114,9 @@ The mixer follows the documented nonlinear formulas using two lookup tables:
 
 1. Every CPU cycle the mixer output is accumulated.
 2. A fractional accumulator advances by `sampleRate` per CPU cycle against
-   the 1789773 Hz CPU clock, so output samples are produced at the exact
-   average rate without assuming an integer number of CPU cycles per sample.
+   the selected CPU clock (1,789,773 Hz NTSC, 1,662,607 Hz PAL), so output
+   samples are produced at the exact average rate without assuming an
+   integer number of CPU cycles per sample.
 3. Each output sample is the box-average of the mixer values accumulated
    since the previous sample. This both resamples and suppresses aliasing.
 4. A first-order high-pass filter at 90 Hz removes the hardware DC offset,
@@ -163,7 +189,8 @@ read-modify-write to `$4014` transfers the second write's page.
 
 ```cpp
 ApuNes apu;
-apu.setDivider(12);      // same divider as CPU on NTSC
+apu.setDivider(12);      // same divider as CPU on NTSC (16 on PAL)
+apu.setPal(false);       // false = NTSC 2A03, true = PAL 2A07
 apu.setSampleRate(48000);
 apu.setIrqCallback([](void *ctx, bool asserted) {
     static_cast<Cpu6502 *>(ctx)->setIrq(asserted);
@@ -179,14 +206,15 @@ remain the standard controller ports.
 
 ## Validation
 
-`tests/test_apu.cpp` covers power-up status, frame counter period/IRQ,
-inhibit and 5-step modes, frame reset timing for both parities, length
-tables/enable behavior, pulse/envelope/sweep output, triangle/linear counter
-and sequencer, noise LFSR output, DMC sample fetch/loop/IRQ/DAC stepping,
-the mixer formulas, sample generation rate, integration tests that run a CPU
-program through real DMC DMA fetches and verify load/reload and write-delayed
-stall timing, and OAM/DMC collision tests covering the start, middle,
-second-to-last and last OAM PUT positions.
+`tests/test_apu.cpp` covers power-up status, NTSC and PAL frame counter
+periods/IRQ, inhibit and 5-step modes, PAL frame wraps, region-switch reset
+consistency, noise/DMC period tables for both regions, frame reset timing for
+both parities, length tables/enable behavior, pulse/envelope/sweep output,
+triangle/linear counter and sequencer, noise LFSR output, DMC sample
+fetch/loop/IRQ/DAC stepping, the mixer formulas, NTSC/PAL sample generation
+rates, integration tests that run a CPU program through real DMC DMA fetches
+and verify load/reload and write-delayed stall timing, and OAM/DMC collision
+tests covering the start, middle, second-to-last and last OAM PUT positions.
 
 ## References
 

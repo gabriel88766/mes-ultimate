@@ -150,6 +150,81 @@ static void testPowerUpAndFrameCounter() {
     }
 }
 
+static void testPalRegion() {
+    ApuHarness h;
+    check(!h.apu.isPal(), "APU powers up in NTSC mode");
+
+    // Noise and DMC period tables switch between NTSC and PAL using the
+    // latched register index.
+    h.write(0x400E, 0x02); // noise period index 2: NTSC 16, PAL 14
+    checkEq(h.apu.getNoisePeriod(), 16, "NTSC noise period table entry");
+    h.write(0x4010, 0x0F); // DMC period index $F: NTSC 54, PAL 50
+    checkEq(h.apu.getDmcPeriod(), 54, "NTSC DMC period table entry");
+    h.apu.setPal(true);
+    check(h.apu.isPal(), "setPal switches the APU to PAL");
+    checkEq(h.apu.getNoisePeriod(), 14, "PAL noise period table entry");
+    checkEq(h.apu.getDmcPeriod(), 50, "PAL DMC period table entry");
+    h.apu.setPal(false);
+    check(!h.apu.isPal(), "setPal(false) switches the APU back to NTSC");
+    checkEq(h.apu.getNoisePeriod(), 16, "noise period restored on NTSC switch");
+    checkEq(h.apu.getDmcPeriod(), 54, "DMC period restored on NTSC switch");
+
+    // PAL 4-step frame counter: 4156 PUT quarter, 8313 PUT half, 12469 PUT
+    // quarter, 16626 GET/PUT half+IRQ, and wrap at 16627 GET. The IRQ period is
+    // 16627 APU cycles = 33254 CPU cycles.
+    ApuHarness p;
+    p.apu.setPal(true);
+    p.tickCpu(33251);
+    check(!p.apu.getFrameIrq(), "PAL frame IRQ not set before the fourth step");
+    p.tickCpu(1);
+    check(p.apu.getFrameIrq(), "PAL frame IRQ set on the 16626 GET phase");
+    check(p.irqAsserted, "PAL frame IRQ asserts the CPU IRQ line");
+    p.read(0x4015);
+    p.tickCpu(1);
+    check(p.apu.getFrameIrq(), "PAL frame IRQ re-set on the 16626 PUT phase");
+    p.read(0x4015);
+    p.tickCpu(1);
+    check(p.apu.getFrameIrq(), "PAL frame IRQ re-set on the 16627 GET wrap");
+    p.read(0x4015);
+    p.tickCpu(1);
+    p.read(0x4015);
+    check(!p.apu.getFrameIrq(), "PAL frame IRQ stays clear after the wrap");
+    p.tickCpu(33250);
+    check(!p.apu.getFrameIrq(), "PAL frame IRQ not set before 33254 CPU cycles");
+    p.tickCpu(1);
+    check(p.apu.getFrameIrq(), "PAL frame IRQ period is 33254 CPU cycles");
+    p.read(0x4015);
+
+    // PAL 5-step frame counter wraps at 20783 APU cycles (= 41566 CPU cycles)
+    // and never raises the frame IRQ.
+    ApuHarness m;
+    m.apu.setPal(true);
+    m.write(0x4017, 0x80);
+    m.tickCpu(5);
+    m.tickCpu(41564);
+    checkEq(m.apu.getFrameCycle(), 20783, "PAL 5-step frame counter reaches wrap value");
+    m.tickCpu(1);
+    checkEq(m.apu.getFrameCycle(), 0, "PAL 5-step frame counter wraps at 20783 GET");
+    check(!m.apu.getFrameIrq(), "PAL 5-step mode never sets frame IRQ");
+
+    // Region switches restart the frame counter so a sequencer position from
+    // one region can never skip the other region's wrap point.
+    ApuHarness n;
+    n.write(0x4017, 0x80); // NTSC 5-step, wrap at 18641
+    n.tickCpu(5);
+    n.tickCpu(35000); // frame counter > PAL 4-step/5-step limits?
+    check(n.apu.getFrameCycle() > 16627, "NTSC 5-step counter can exceed PAL wraps");
+    n.apu.setPal(true);
+    checkEq(n.apu.getFrameCycle(), 0, "NTSC to PAL switch resets the frame counter");
+
+    ApuHarness q;
+    q.apu.setPal(true);
+    q.tickCpu(30000);
+    checkEq(q.apu.getFrameCycle(), 15000, "PAL 4-step counter can exceed NTSC wrap");
+    q.apu.setPal(false);
+    checkEq(q.apu.getFrameCycle(), 0, "PAL to NTSC switch resets the frame counter");
+}
+
 static void testLengthCounterAndPulse() {
     ApuHarness h;
     h.write(0x4015, 0x0F);
@@ -774,6 +849,32 @@ static void testSampleGeneration() {
     }
     check(total > 47900 && total < 48100, "about 48 kHz samples are produced per second of CPU time");
 
+    // PAL CPU clock is 1,662,607 Hz; resampling uses that rate when the APU is
+    // switched to PAL.
+    ApuHarness pal;
+    pal.apu.setPal(true);
+    pal.write(0x4015, 0x0F);
+    pal.write(0x4000, 0xBF);
+    pal.write(0x4001, 0x08);
+    pal.write(0x4002, 0x40);
+    pal.write(0x4003, 0x00);
+    int palTotal = 0;
+    for (int i = 0; i < 1662607; i++) {
+        pal.tickCpu(1);
+        if ((i & 4095) == 4095) {
+            int palCount;
+            while ((palCount = pal.apu.readSamples(samples, 512)) > 0) {
+                palTotal += palCount;
+            }
+        }
+    }
+    int palCount;
+    while ((palCount = pal.apu.readSamples(samples, 512)) > 0) {
+        palTotal += palCount;
+    }
+    check(palTotal > 47900 && palTotal < 48100,
+          "about 48 kHz samples are produced per second of PAL CPU time");
+
     small.writeRegister(0x4015, 0x00);
     small.setSampleRate(0);
     checkEq((uint32_t)small.getSampleRate(), 8000, "sample rate is clamped to a sane minimum");
@@ -781,6 +882,7 @@ static void testSampleGeneration() {
 
 int main() {
     testPowerUpAndFrameCounter();
+    testPalRegion();
     testLengthCounterAndPulse();
     testTimerPeriods();
     testTriangleAndNoise();
