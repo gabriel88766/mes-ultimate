@@ -33,6 +33,7 @@ public:
     bool hasChrRam() const;
     bool hasPrgRam() const;
     PpuBus *getPpuBus();
+    void setPpu(PpuNes *newPpu);
 
     uint8_t read(uint16_t address);
     void write(uint16_t address, uint8_t value);
@@ -67,6 +68,11 @@ private:
     int mapper;
     PpuMirroring mirroring;
     std::string error;
+    PpuNes *ppu;
+
+    int prgBank16;
+    int chrBank8;
+    uint8_t axromLatch;
 
     void clearState();
     void clearBanks();
@@ -74,4 +80,12 @@ private:
     void setPrgWindow(int window, const uint8_t *readPtr, uint8_t *writePtr);
     void setChrWindow(int window, const uint8_t *readPtr, uint8_t *writePtr);
     void mapNromBanks();
+    void mapPrgRam();
+    void mapChrWindowsForBank(int bank8);
+    void updateMirroring();
+    void initializeMapper();
+    void mapperWrite(uint16_t address, uint8_t value);
+    void mapUxromBanks();
+    void mapCnromBanks();
+    void mapAxromBanks();
 };

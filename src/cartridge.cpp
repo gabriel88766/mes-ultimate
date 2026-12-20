@@ -3,6 +3,20 @@
 #include <cstdio>
 #include <cstring>
 
+static int maskBank(int value, int bankCount) {
+    if (bankCount <= 0) {
+        return 0;
+    }
+    if ((bankCount & (bankCount - 1)) == 0) {
+        return value & (bankCount - 1);
+    }
+    int result = value % bankCount;
+    if (result < 0) {
+        result += bankCount;
+    }
+    return result;
+}
+
 CartridgePpuPort::CartridgePpuPort() {
     cartridge = 0;
 }
@@ -32,6 +46,10 @@ Cartridge::Cartridge() {
     mapper = 0;
     mirroring = PPU_MIRROR_HORIZONTAL;
     error = "";
+    ppu = 0;
+    prgBank16 = 0;
+    chrBank8 = 0;
+    axromLatch = 0;
     clearBanks();
 }
 
@@ -58,6 +76,9 @@ void Cartridge::clearState() {
     mapper = 0;
     mirroring = PPU_MIRROR_HORIZONTAL;
     error = "";
+    prgBank16 = 0;
+    chrBank8 = 0;
+    axromLatch = 0;
 }
 
 bool Cartridge::loadFile(const char *path) {
@@ -115,9 +136,10 @@ bool Cartridge::loadData(const uint8_t *data, size_t size) {
     if (nes2) {
         headerMapper |= ((int)(data[8] & 0xF0)) << 4;
     }
-    if (headerMapper != 0) {
-        char buffer[64];
-        snprintf(buffer, sizeof(buffer), "Unsupported mapper %d (only mapper 0 is supported)", headerMapper);
+    if (!(headerMapper == 0 || headerMapper == 2 || headerMapper == 3 ||
+          headerMapper == 7)) {
+        char buffer[80];
+        snprintf(buffer, sizeof(buffer), "Unsupported mapper %d", headerMapper);
         error = buffer;
         return false;
     }
@@ -139,10 +161,15 @@ bool Cartridge::loadData(const uint8_t *data, size_t size) {
         return false;
     }
 
-    mapper = 0;
-    // flags6 bit 0: 0 = vertical arrangement (PPU_MIRROR_VERTICAL),
-    //               1 = horizontal arrangement (PPU_MIRROR_HORIZONTAL).
-    mirroring = ((flags6 & 0x01) != 0) ? PPU_MIRROR_HORIZONTAL : PPU_MIRROR_VERTICAL;
+    mapper = headerMapper;
+    // flags6 bit 3 selects four-screen nametable RAM; bit 0 otherwise:
+    // 0 = vertical arrangement (PPU_MIRROR_VERTICAL),
+    // 1 = horizontal arrangement (PPU_MIRROR_HORIZONTAL).
+    if ((flags6 & 0x08) != 0) {
+        mirroring = PPU_MIRROR_FOUR;
+    } else {
+        mirroring = ((flags6 & 0x01) != 0) ? PPU_MIRROR_HORIZONTAL : PPU_MIRROR_VERTICAL;
+    }
     prgRamPresent = true;
     chrRamEnabled = (chrUnits == 0);
 
@@ -158,7 +185,7 @@ bool Cartridge::loadData(const uint8_t *data, size_t size) {
     } else {
         chrRam.assign(8 * CHR_WINDOW_SIZE, 0);
     }
-    mapNromBanks();
+    initializeMapper();
     loaded = true;
     return true;
 }
@@ -191,6 +218,17 @@ PpuBus *Cartridge::getPpuBus() {
     return &ppuPort;
 }
 
+void Cartridge::setPpu(PpuNes *newPpu) {
+    ppu = newPpu;
+    updateMirroring();
+}
+
+void Cartridge::updateMirroring() {
+    if (ppu != 0) {
+        ppu->setMirroring(mirroring);
+    }
+}
+
 void Cartridge::setPrgWindow(int window, const uint8_t *readPtr, uint8_t *writePtr) {
     if (window >= 0 && window < PRG_WINDOW_COUNT) {
         prgWindows[window].readPtr = readPtr;
@@ -205,12 +243,15 @@ void Cartridge::setChrWindow(int window, const uint8_t *readPtr, uint8_t *writeP
     }
 }
 
-void Cartridge::mapNromBanks() {
-    clearBanks();
-    int ramSize = (int)prgRam.size();
-    if (ramSize >= PRG_WINDOW_SIZE) {
+void Cartridge::mapPrgRam() {
+    if (prgRam.size() >= PRG_WINDOW_SIZE) {
         setPrgWindow(0, &prgRam[0], &prgRam[0]);
     }
+}
+
+void Cartridge::mapNromBanks() {
+    clearBanks();
+    mapPrgRam();
 
     int prgBankCount = (int)(prgRom.size() / PRG_WINDOW_SIZE);
     if (prgBankCount >= 2) {
@@ -232,6 +273,130 @@ void Cartridge::mapNromBanks() {
     }
 }
 
+void Cartridge::mapChrWindowsForBank(int bank8) {
+    for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+        setChrWindow(i, 0, 0);
+    }
+    if (chrRamEnabled) {
+        for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+            size_t offset = (size_t)i * CHR_WINDOW_SIZE;
+            if (offset + CHR_WINDOW_SIZE <= chrRam.size()) {
+                setChrWindow(i, &chrRam[offset], &chrRam[offset]);
+            }
+        }
+        return;
+    }
+    int bankCount = (int)(chrRom.size() / 8192);
+    if (bankCount <= 0) {
+        return;
+    }
+    int bank = maskBank(bank8, bankCount);
+    for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+        size_t offset = (size_t)bank * 8192 + (size_t)i * CHR_WINDOW_SIZE;
+        if (offset + CHR_WINDOW_SIZE <= chrRom.size()) {
+            setChrWindow(i, &chrRom[offset], 0);
+        }
+    }
+}
+
+void Cartridge::mapUxromBanks() {
+    clearBanks();
+    mapPrgRam();
+    int prg16Count = (int)(prgRom.size() / 16384);
+    if (prg16Count <= 0) {
+        return;
+    }
+    int selected = maskBank(prgBank16, prg16Count);
+    int fixed = prg16Count - 1;
+    setPrgWindow(1, &prgRom[(size_t)selected * 16384], 0);
+    setPrgWindow(2, &prgRom[(size_t)selected * 16384 + PRG_WINDOW_SIZE], 0);
+    setPrgWindow(3, &prgRom[(size_t)fixed * 16384], 0);
+    setPrgWindow(4, &prgRom[(size_t)fixed * 16384 + PRG_WINDOW_SIZE], 0);
+    mapChrWindowsForBank(0);
+}
+
+void Cartridge::mapCnromBanks() {
+    mapNromBanks();
+    mapChrWindowsForBank(chrBank8);
+}
+
+void Cartridge::mapAxromBanks() {
+    int prg32Count = (int)(prgRom.size() / 32768);
+    if (prg32Count <= 0) {
+        return;
+    }
+    int selected = maskBank(axromLatch & 0x0F, prg32Count);
+    clearBanks();
+    mapPrgRam();
+    for (int i = 0; i < 4; i++) {
+        size_t offset = (size_t)selected * 32768 + (size_t)i * PRG_WINDOW_SIZE;
+        if (offset + PRG_WINDOW_SIZE <= prgRom.size()) {
+            setPrgWindow(1 + i, &prgRom[offset], 0);
+        }
+    }
+    if (chrRamEnabled) {
+        for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+            size_t offset = (size_t)i * CHR_WINDOW_SIZE;
+            if (offset + CHR_WINDOW_SIZE <= chrRam.size()) {
+                setChrWindow(i, &chrRam[offset], &chrRam[offset]);
+            }
+        }
+    } else {
+        for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
+            size_t offset = (size_t)i * CHR_WINDOW_SIZE;
+            if (offset + CHR_WINDOW_SIZE <= chrRom.size()) {
+                setChrWindow(i, &chrRom[offset], 0);
+            }
+        }
+    }
+    mirroring = ((axromLatch & 0x10) != 0) ? PPU_MIRROR_SINGLE_UPPER
+                                            : PPU_MIRROR_SINGLE_LOWER;
+    updateMirroring();
+}
+
+void Cartridge::initializeMapper() {
+    prgBank16 = 0;
+    chrBank8 = 0;
+    axromLatch = 0;
+    switch (mapper) {
+    case 0:
+        mapNromBanks();
+        break;
+    case 2:
+        mapUxromBanks();
+        break;
+    case 3:
+        mapCnromBanks();
+        break;
+    case 7:
+        mapAxromBanks();
+        break;
+    default:
+        mapNromBanks();
+        break;
+    }
+}
+
+void Cartridge::mapperWrite(uint16_t address, uint8_t value) {
+    (void)address;
+    switch (mapper) {
+    case 2:
+        prgBank16 = value;
+        mapUxromBanks();
+        break;
+    case 3:
+        chrBank8 = value;
+        mapCnromBanks();
+        break;
+    case 7:
+        axromLatch = value;
+        mapAxromBanks();
+        break;
+    default:
+        break;
+    }
+}
+
 uint8_t Cartridge::read(uint16_t address) {
     if (!loaded || address < PRG_BASE) {
         return 0;
@@ -249,6 +414,10 @@ uint8_t Cartridge::read(uint16_t address) {
 
 void Cartridge::write(uint16_t address, uint8_t value) {
     if (!loaded || address < PRG_BASE) {
+        return;
+    }
+    if (address >= 0x8000) {
+        mapperWrite(address, value);
         return;
     }
     int window = (int)((address - PRG_BASE) >> 13);

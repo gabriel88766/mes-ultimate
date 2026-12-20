@@ -121,6 +121,95 @@ static void testNrom256MirroringAndChrRam() {
     checkEq(ppu.readRegister(0x2007), 0x6C, "PPU writes/reads cartridge CHR RAM");
 }
 
+static std::vector<uint8_t> makeMappedRom(uint8_t prgUnits, uint8_t chrUnits,
+                                          int mapper, int prgSeed, int chrSeed) {
+    std::vector<uint8_t> rom = makeNesRom(prgUnits, chrUnits,
+                                          (uint8_t)((mapper & 0x0F) << 4),
+                                          (uint8_t)(mapper & 0xF0), 0, 0);
+    size_t prgOffset = 16;
+    size_t prgSize = (size_t)prgUnits * 16384;
+    for (size_t i = 0; i < prgSize; i++) {
+        rom[prgOffset + i] = (uint8_t)(prgSeed + (int)(i / 1024) + (int)(i & 0xFF));
+    }
+    if (chrUnits != 0) {
+        size_t chrOffset = prgOffset + prgSize;
+        size_t chrSize = (size_t)chrUnits * 8192;
+        for (size_t i = 0; i < chrSize; i++) {
+            rom[chrOffset + i] = (uint8_t)(chrSeed + (int)(i / 1024));
+        }
+    }
+    return rom;
+}
+
+static void testMapper2Uxrom() {
+    std::vector<uint8_t> rom = makeMappedRom(4, 0, 2, 0x10, 0);
+    Cartridge cart;
+    check(cart.loadData(&rom[0], rom.size()), "load mapper 2 UxROM");
+    checkEq(cart.getMapper(), 2, "mapper 2 number");
+    checkEq(cart.read(0x8000), 0x10, "UxROM initial switchable bank 0");
+    checkEq(cart.read(0xA000), 0x18, "UxROM switchable bank 0 second 8K");
+    checkEq(cart.read(0xC000), 0x40, "UxROM fixed last 16K bank at $C000");
+    checkEq(cart.read(0xE000), 0x48, "UxROM fixed last 16K bank at $E000");
+    cart.write(0x8000, 2);
+    checkEq(cart.read(0x8000), 0x30, "UxROM select 16K bank 2");
+    checkEq(cart.read(0xA000), 0x38, "UxROM bank 2 second 8K");
+    checkEq(cart.read(0xC000), 0x40, "UxROM fixed bank unchanged after switch");
+    cart.write(0xFFFF, 10);
+    checkEq(cart.read(0x8000), 0x30, "UxROM out-of-range bank masked to 2");
+    cart.write(0x8000, 0xFF);
+    checkEq(cart.read(0x8000), 0x40, "UxROM 0xFF wraps to last 16K bank");
+    cart.write(0x6000, 0x77);
+    checkEq(cart.read(0x6000), 0x77, "UxROM PRG RAM write/read");
+    cart.writeChr(0x0123, 0x5A);
+    checkEq(cart.readChr(0x0123), 0x5A, "UxROM CHR RAM write/read");
+}
+
+static void testMapper3Cnrom() {
+    std::vector<uint8_t> rom = makeMappedRom(2, 4, 3, 0x20, 0x40);
+    Cartridge cart;
+    check(cart.loadData(&rom[0], rom.size()), "load mapper 3 CNROM");
+    checkEq(cart.getMapper(), 3, "mapper 3 number");
+    check(cart.hasChrRam() == false, "CNROM uses CHR ROM");
+    checkEq(cart.read(0x8000), 0x20, "CNROM fixed PRG start");
+    checkEq(cart.read(0xC000), 0x30, "CNROM fixed PRG second 16K");
+    checkEq(cart.readChr(0x0000), 0x40, "CNROM initial CHR bank 0");
+    checkEq(cart.readChr(0x1234), 0x44, "CNROM CHR bank 0 within 8K");
+    cart.write(0x8000, 1);
+    checkEq(cart.readChr(0x0000), 0x48, "CNROM select CHR bank 1");
+    cart.write(0xFFFF, 6);
+    checkEq(cart.readChr(0x0000), 0x50, "CNROM out-of-range CHR bank masked to 2");
+    cart.write(0x8000, 3);
+    checkEq(cart.readChr(0x1FFF), 0x5F, "CNROM CHR bank 3 last 1K");
+    cart.writeChr(0x0000, 0x99);
+    checkEq(cart.readChr(0x0000), 0x58, "CNROM CHR ROM writes ignored");
+}
+
+static void testMapper7Axrom() {
+    std::vector<uint8_t> rom = makeMappedRom(8, 0, 7, 0x30, 0);
+    Cartridge cart;
+    check(cart.loadData(&rom[0], rom.size()), "load mapper 7 AxROM");
+    checkEq(cart.getMapper(), 7, "mapper 7 number");
+    check(cart.getMirroring() == PPU_MIRROR_SINGLE_LOWER,
+          "AxROM powers up with lower single-screen mirroring");
+    checkEq(cart.read(0x8000), 0x30, "AxROM initial 32K bank 0");
+    checkEq(cart.read(0xC000), 0x40, "AxROM initial 32K bank 0 $C000");
+    cart.write(0x8000, 0x02);
+    checkEq(cart.read(0x8000), 0x70, "AxROM select 32K bank 2");
+    checkEq(cart.read(0xA000), 0x78, "AxROM 32K bank 2 second 8K");
+    checkEq(cart.read(0xE000), 0x88, "AxROM 32K bank 2 last 8K");
+    check(cart.getMirroring() == PPU_MIRROR_SINGLE_LOWER,
+          "AxROM bit 4 clear selects lower single-screen");
+    cart.write(0x8000, 0x16);
+    checkEq(cart.getMapper(), 7, "mapper remains 7");
+    checkEq(cart.read(0x8000), 0x70, "AxROM out-of-range bank masked to 2");
+    check(cart.getMirroring() == PPU_MIRROR_SINGLE_UPPER,
+          "AxROM bit 4 set selects upper single-screen");
+    cart.write(0xFFFF, 0x03);
+    checkEq(cart.read(0x8000), 0x90, "AxROM select 32K bank 3");
+    cart.write(0x8000, 0x0A);
+    checkEq(cart.read(0x8000), 0x70, "AxROM masked bank 10&3 selects 2");
+}
+
 static void testTrainerAndErrors() {
     std::vector<uint8_t> rom = makeNesRom(1, 1, 0x04, 0x00, 0x40, 0x50);
     Cartridge cart;
@@ -202,6 +291,9 @@ static void testControllerReads() {
 int main() {
     testNrom128AndMirroring();
     testNrom256MirroringAndChrRam();
+    testMapper2Uxrom();
+    testMapper3Cnrom();
+    testMapper7Axrom();
     testTrainerAndErrors();
     testControllerReads();
 

@@ -231,6 +231,7 @@ void MainWindow::setup() {
     dma.setPpu(&ppu);
     ppu.setPpuBus(cartridge->getPpuBus());
     ppu.setMirroring(cartridge->getMirroring());
+    cartridge->setPpu(&ppu);
     clock.addHardware(&cpu);
     clock.addHardware(&ppu);
     clock.addHardware(&apu);
