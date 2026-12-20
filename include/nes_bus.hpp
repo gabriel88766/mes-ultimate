@@ -22,6 +22,7 @@ public:
     uint8_t *getRam();
 
 private:
+    uint8_t openBus;
     uint8_t ram[2048];
     PpuNes *ppu;
     ApuNes *apu;

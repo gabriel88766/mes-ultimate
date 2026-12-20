@@ -3,6 +3,7 @@
 #include "ppu_nes.hpp"
 #include "oam_dma.hpp"
 #include "nes_bus.hpp"
+#include "apu_nes.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -362,6 +363,9 @@ static void testPpuMemoryAndRegisters() {
     checkEq(openBus, 0x99, "write-only register reads open bus latch");
     h.ppu.writeRegister(0x2002, 0x5A);
     checkEq(h.ppu.readRegister(0x2005), 0x5A, "writing status fills open bus latch");
+    h.ppu.writeRegister(0x2005, 0x1B);
+    uint8_t statusOpenBus = h.ppu.readRegister(0x2002);
+    checkEq(statusOpenBus & 0x1F, 0x1B, "PPUSTATUS low bits come from open bus");
 }
 
 static void testOamDataAndRenderingWrites() {
@@ -667,9 +671,11 @@ static void testNesBusMap() {
     checkEq(bus.read(0x8123), 0x5A, "cartridge read");
     bus.write(0x6123, 0x77);
     checkEq(cart.memory[0x6123], 0x77, "cartridge write");
-    checkEq(bus.read(0x4015), 0, "unmapped apu read safe");
+    checkEq(bus.read(0x4015), 0x77, "unmapped APU read repeats open bus");
     bus.write(0x4015, 0xFF);
-    checkEq(bus.read(0x5000), 0, "unmapped read safe");
+    checkEq(bus.read(0x4014), 0xFF, "unmapped read repeats last write");
+    checkEq(bus.read(0x8123), 0x5A, "cartridge read returns mapped data");
+    checkEq(bus.read(0x4018), 0x5A, "cartridge read updates open bus");
     bus.write(0x5000, 0xAA);
     while (ppu.isWarmup()) {
         ppu.tick();
@@ -683,6 +689,91 @@ static void testNesBusMap() {
     ppu.tick();
     bus.write(0x3FFF, 0x6B);
     checkEq(ppu.getVram(0x2005), 0x6B, "ppu registers mirrored through $3fff");
+}
+
+static void testCpuOpenBus() {
+    NesBus bus;
+    ApuNes apu;
+    bus.setApu(&apu);
+
+    // Unmapped reads repeat the last byte driven on the CPU data bus.
+    checkEq(bus.read(0x4020), 0x00, "open bus starts at zero");
+    bus.write(0x0010, 0xA5);
+    checkEq(bus.read(0x4020), 0xA5, "write updates open bus");
+    bus.write(0x0010, 0x3C);
+    checkEq(bus.read(0x0010), 0x3C, "mapped read returns data");
+    checkEq(bus.read(0x5000), 0x3C, "unmapped read repeats last read");
+    checkEq(bus.read(0x4018), 0x3C, "unmapped I/O region repeats open bus");
+
+    // Controller ports only drive bits 4-0; bits 7-5 come from open bus.
+    bus.write(0x0010, 0x40);
+    checkEq(bus.read(0x4016) & 0xE0, 0x40, "controller keeps open bus bits 7-5");
+    bus.write(0x0010, 0x80);
+    checkEq(bus.read(0x4017) & 0xE0, 0x80, "controller upper open bus follows bus");
+    // $4015 bit 5 is open bus.
+    bus.write(0x0010, 0x20);
+    uint8_t status = bus.read(0x4015);
+    checkEq(status & 0x20, 0x20, "$4015 bit 5 open bus high");
+    bus.write(0x0010, 0x00);
+    status = bus.read(0x4015);
+    checkEq(status & 0x20, 0x00, "$4015 bit 5 open bus low");
+
+    // Run CPU programs on a bus with no cartridge ($4020-$FFFF unmapped).
+    NesBus cpuBus;
+    Cpu6502 cpu;
+    MasterClock clock;
+    cpu.setBus(&cpuBus);
+    cpu.setDivider(1);
+    clock.addHardware(&cpu);
+    cpu.reset();
+    for (int i = 0; i < 7; i++) {
+        clock.clock();
+        clock.clock();
+    }
+    uint8_t *ram = cpuBus.getRam();
+
+    // LDA $5000: the operand high byte ($50) is the last value read before
+    // the unmapped data read, so A becomes $50.
+    uint8_t absCode[] = { 0xAD, 0x00, 0x50 };
+    for (int i = 0; i < 3; i++) {
+        ram[0x0200 + i] = absCode[i];
+    }
+    cpu.setPC(0x0200);
+    for (int i = 0; i < 4; i++) {
+        clock.clock();
+        clock.clock();
+    }
+    checkEq(cpu.getA(), 0x50, "absolute unmapped LDA returns high address byte");
+
+    // LDA $50F0,X with X=$20 crosses a page; both reads see the base high
+    // byte ($50), not the indexed high byte ($51).
+    uint8_t absXCode[] = { 0xBD, 0xF0, 0x50 };
+    for (int i = 0; i < 3; i++) {
+        ram[0x0210 + i] = absXCode[i];
+    }
+    cpu.setPC(0x0210);
+    cpu.setX(0x20);
+    for (int i = 0; i < 5; i++) {
+        clock.clock();
+        clock.clock();
+    }
+    checkEq(cpu.getA(), 0x50, "indexed unmapped LDA returns base high byte");
+
+    // LDA ($04),Y example from NESdev: pointer $73FA + Y=$31 = $742B.
+    // Both open-bus reads return the pointer high byte $73.
+    ram[0x0004] = 0xFA;
+    ram[0x0005] = 0x73;
+    uint8_t indCode[] = { 0xB1, 0x04 };
+    for (int i = 0; i < 2; i++) {
+        ram[0x0220 + i] = indCode[i];
+    }
+    cpu.setPC(0x0220);
+    cpu.setY(0x31);
+    for (int i = 0; i < 6; i++) {
+        clock.clock();
+        clock.clock();
+    }
+    checkEq(cpu.getA(), 0x73, "indirect indexed unmapped LDA returns pointer high byte");
 }
 
 static void testOamDmaTimingAndTransfer() {
@@ -1133,6 +1224,7 @@ int main() {
     testSprite0HitAndRendering();
     testSpriteEvaluationAndOverflowBug();
     testNesBusMap();
+    testCpuOpenBus();
     testOamDmaTimingAndTransfer();
     testOamDmaBothParities();
     testNmiIntegration();

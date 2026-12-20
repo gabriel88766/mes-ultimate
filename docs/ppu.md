@@ -77,7 +77,13 @@ framebuffer and lookup helpers are kept for logic tests.
   or CIRAM-backed nametables. Mappers that do not override a hook keep the
   PPU's normal CIRAM behaviour.
 - Reads from write-only registers return the shared PPU open-bus latch.
-  All PPU register reads and writes update that latch.
+  All PPU register reads and writes update that latch; `$2002` drives only
+  bits 7-5 and preserves bits 4-0 from the latch, and palette `$2007` reads
+  return the latch in bits 7-6.
+- The PPU video-memory bus has its own open-bus behavior: a pattern/CHR read
+  with no memory mapped returns the low byte of the address (the address bus
+  is multiplexed onto the data bus). Mappers that leave CHR windows unmapped
+  therefore see this value rather than zero.
 - NMI is the logical AND of the VBlank flag and PPUCTRL bit 7. A callback
   registered with `setNmiCallback()` receives line transitions. The
   `$2002` VBlank read race is handled: reading at pre-render startup
@@ -111,7 +117,23 @@ framebuffer and lookup helpers are kept for logic tests.
   registers with 8-byte mirrors at `$2000-$3FFF`, `$4014` write for OAM DMA,
   `$4000-$4013`/`$4015`/`$4017` writes and `$4015` reads for the optional
   APU, `$4016`/`$4017` standard controller reads, and an optional cartridge
-  bus for `$4020-$FFFF`. Unmapped reads safely return 0 instead of crashing.
+  bus for `$4020-$FFFF`.
+- CPU open bus is modeled with a data-bus latch in `NesBus`. Every CPU bus
+  read and write updates the latch with the byte on the data bus, including
+  opcode/operand fetches, dummy reads and DMA reads. Reads that no device
+  claims (`$4000-$4014`, `$4018-$401F` and cartridge-unmapped ranges) and
+  cartridge reads with no mapped PRG/PRG-RAM return the latched value.
+  Because normal 6502 operand fetches update the latch, an absolute read
+  from an unmapped address returns the operand high byte, indexed addressing
+  returns the unindexed base high byte for its dummy and final reads, and
+  indirect-indexed addressing returns the pointer high byte. Cartridge
+  `readWithOpenBus()` overrides let unmapped or disabled PRG-RAM/ExRAM
+  regions return the same latch value.
+- Controller `$4016`/`$4017` reads drive only bits 4-0 (bit 0 carries the
+  serial shift-register bit; bits 1-4 read 0). Bits 7-5 repeat the previous
+  CPU data-bus value, usually `$40` from the high byte of a `$4016` operand.
+- `$4015` reads return the APU status bits with bit 5 taken from the CPU open
+  bus latch. Reads from unimplemented APU/IO addresses also return open bus.
 - Writing a page number to `$4014` asserts CPU RDY low through
   `Cpu6502::setRdy(false)`. OAM DMA attempts to halt on the first CPU cycle
   after the write; a CPU write cycle makes the halt fail and retry on the
@@ -134,8 +156,9 @@ scroll registers, PPU memory mirrors, PPUDATA buffers/palette reads, OAM
 access rules, background and fine-X scrolling, odd-frame skipping, sprite
 rendering/priority/flips/clipping/8x16, sprite 0 hit, sprite overflow,
 nonzero OAMADDR evaluation, PAL/NTSC region switching, PAL frame length and
-VBlank timing, PAL OAM refresh, NES bus mapping, and OAM DMA timing/transfers
-for both start parities and NMI integration with the CPU. APU, write-delayed
+VBlank timing, PAL OAM refresh, PPU register/CHR and CPU open-bus behavior,
+NES bus mapping, and OAM DMA timing/transfers for both start parities and NMI
+integration with the CPU. APU, write-delayed
 DMA and DMC/OAM collision tests live in `tests/test_apu.cpp`.
 
 ## References

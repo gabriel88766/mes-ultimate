@@ -324,7 +324,11 @@ static void testMapper4Mmc3() {
     cart.write(0x6000, 0x33);
     checkEq(cart.read(0x6000), 0x33, "MMC3 PRG RAM writes allowed after unprotect");
     cart.write(0xA001, 0x00);
-    checkEq(cart.read(0x6000), 0x00, "MMC3 PRG RAM disabled returns open bus/0");
+    checkEq(cart.read(0x6000), 0x00, "MMC3 PRG RAM disabled direct read returns 0");
+    NesBus disabledBus;
+    disabledBus.setCartridgeBus(&cart);
+    disabledBus.write(0x0000, 0x5A);
+    checkEq(disabledBus.read(0x6000), 0x5A, "MMC3 disabled PRG RAM returns CPU open bus");
     cart.write(0xA001, 0x80);
     checkEq(cart.read(0x6000), 0x33, "MMC3 PRG RAM contents retained after re-enable");
 
@@ -1086,6 +1090,7 @@ static void testTrainerAndErrors() {
 
 static void testControllerReads() {
     NesBus bus;
+    bus.write(0x0000, 0x40);
     checkEq(bus.read(0x4016) & 0x1F, 0, "controller 1 idle low");
     checkEq(bus.read(0x4016) & 0xE0, 0x40, "controller open bus upper bits $40");
 
@@ -1105,6 +1110,7 @@ static void testControllerReads() {
     checkEq(bus.read(0x4016) & 1, 1, "strobe high repeats A");
     checkEq(bus.read(0x4017) & 1, 0, "controller 2 strobe high returns A released");
     bus.write(0x4016, 0x00);
+    bus.write(0x0000, 0x40);
     uint8_t expected1 = p1;
     for (int i = 0; i < 8; i++) {
         uint8_t value = bus.read(0x4016);
@@ -1131,6 +1137,9 @@ static void testControllerReads() {
         checkEq(bus.read(0x4016) & 1, 0, "new strobe latches released buttons");
     }
     checkEq(bus.read(0x4016) & 1, 1, "after 8 released bits reads 1");
+
+    CartridgePpuPort openPpuPort;
+    checkEq(openPpuPort.read(0x1234), 0x34, "unmapped PPU CHR returns address low byte");
 }
 
 int main() {

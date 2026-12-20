@@ -66,8 +66,9 @@ linear counter. Half-frame clocks update the pulse length counters, the
 triangle/noise length counters, and the pulse sweep units.
 
 Reading `$4015` returns length-counter status, DMC bytes-remaining, frame IRQ
-and DMC IRQ bits, then clears the frame IRQ flag. Writing `$4015` sets the
-channel enable bits, starts/stops the DMC, and clears the DMC IRQ flag.
+and DMC IRQ bits, with bit 5 supplied by the CPU open-bus latch, then clears
+the frame IRQ flag. Writing `$4015` sets the channel enable bits,
+starts/stops the DMC, and clears the DMC IRQ flag.
 An IRQ callback registered through `ApuNes::setIrqCallback()` drives
 `Cpu6502::setIrq()`.
 
@@ -227,8 +228,9 @@ clock.addHardware(&apu);
 ```
 
 The CPU bus routes `$4000-$4013`, `$4015` and `$4017` writes to the APU,
-and `$4015` reads return the APU status register. `$4016`/`$4017` reads
-remain the standard controller ports.
+and `$4015` reads return the APU status register with bit 5 taken from the
+CPU open-bus latch. Reads from unimplemented APU/IO addresses return the
+open-bus latch. `$4016`/`$4017` reads remain the standard controller ports.
 
 ## Validation
 

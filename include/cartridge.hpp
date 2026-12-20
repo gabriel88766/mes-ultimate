@@ -18,6 +18,7 @@ public:
     CartridgePpuPort();
     void setCartridge(Cartridge *newCartridge);
     uint8_t read(uint16_t address);
+    uint8_t readWithOpenBus(uint16_t address, uint8_t openBus);
     void write(uint16_t address, uint8_t value);
     void observeAddress(uint16_t address);
     void setAccessType(PpuAccessType type);
@@ -44,6 +45,7 @@ public:
     void setIrqCallback(void (*callback)(void *, bool), void *context);
 
     uint8_t read(uint16_t address);
+    uint8_t readWithOpenBus(uint16_t address, uint8_t openBus);
     void write(uint16_t address, uint8_t value);
     void observePpuAddress(uint16_t address);
     void setAccessType(PpuAccessType type);
@@ -218,7 +220,7 @@ private:
     void writeMmc5Pulse(int channel, int reg, uint8_t value);
     void clockMmc5Audio();
     void updateMmc5Scanline();
-    uint8_t readMmc5Register(uint16_t address);
+    uint8_t readMmc5Register(uint16_t address, uint8_t openBus);
     void writeMmc5Register(uint16_t address, uint8_t value);
     bool readMmc5Nametable(uint16_t address, uint8_t *value);
     bool writeMmc5Nametable(uint16_t address, uint8_t value);
@@ -228,7 +230,7 @@ private:
     void mapMapper19Prg();
     void mapMapper19PrgRam();
     void mapMapper19Chr();
-    uint8_t readMapper19Register(uint16_t address);
+    uint8_t readMapper19Register(uint16_t address, uint8_t openBus);
     void writeMapper19Register(uint16_t address, uint8_t value);
     uint8_t readMapper19DataPort();
     void writeMapper19DataPort(uint8_t value);

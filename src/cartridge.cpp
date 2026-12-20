@@ -29,7 +29,7 @@ void CartridgePpuPort::setCartridge(Cartridge *newCartridge) {
 
 uint8_t CartridgePpuPort::read(uint16_t address) {
     if (cartridge == 0) {
-        return 0;
+        return (uint8_t)(address & 0xFF);
     }
     return cartridge->readChr(address);
 }
@@ -1074,7 +1074,7 @@ float Cartridge::getExpansionAudioMix() const {
     return output;
 }
 
-uint8_t Cartridge::readMmc5Register(uint16_t address) {
+uint8_t Cartridge::readMmc5Register(uint16_t address, uint8_t openBus) {
     if (address == 0x5010) {
         // Bit 0 reads 0 for the letterless MMC5; bit 7 reports a pending PCM IRQ.
         uint8_t value = (uint8_t)((mmc5PcmIrqTrip && mmc5PcmIrqEnable) ? 0x80 : 0);
@@ -1109,9 +1109,9 @@ uint8_t Cartridge::readMmc5Register(uint16_t address) {
         if ((mmc5ExRamMode & 3) >= 2) {
             return mmc5ExRam[address & 0x03FF];
         }
-        return 0;
+        return openBus;
     }
-    return 0;
+    return openBus;
 }
 
 void Cartridge::writeMmc5Register(uint16_t address, uint8_t value) {
@@ -1565,7 +1565,7 @@ void Cartridge::writeMapper19DataPort(uint8_t value) {
     }
 }
 
-uint8_t Cartridge::readMapper19Register(uint16_t address) {
+uint8_t Cartridge::readMapper19Register(uint16_t address, uint8_t openBus) {
     uint16_t reg = (uint16_t)(address & 0xF800);
     if (reg == 0x4800) {
         return readMapper19DataPort();
@@ -1577,7 +1577,7 @@ uint8_t Cartridge::readMapper19Register(uint16_t address) {
         // Bit 7 is pin 22; commercial boards tie it low.
         return (uint8_t)((mapper19IrqCounter >> 8) & 0x7F);
     }
-    return 0;
+    return openBus;
 }
 
 void Cartridge::writeMapper19Register(uint16_t address, uint8_t value) {
@@ -1892,25 +1892,29 @@ void Cartridge::mapperWrite(uint16_t address, uint8_t value, bool consecutive) {
 }
 
 uint8_t Cartridge::read(uint16_t address) {
+    return readWithOpenBus(address, 0);
+}
+
+uint8_t Cartridge::readWithOpenBus(uint16_t address, uint8_t openBus) {
     if (!loaded) {
-        return 0;
+        return openBus;
     }
     if (mapper == 5 && address >= 0x5000 && address < 0x6000) {
-        return readMmc5Register(address);
+        return readMmc5Register(address, openBus);
     }
     if (mapper == 19 && address >= 0x4800 && address < 0x6000) {
-        return readMapper19Register(address);
+        return readMapper19Register(address, openBus);
     }
     if (address < PRG_BASE) {
-        return 0;
+        return openBus;
     }
     int window = (int)((address - PRG_BASE) >> 13);
     if (window < 0 || window >= PRG_WINDOW_COUNT) {
-        return 0;
+        return openBus;
     }
     const uint8_t *ptr = prgWindows[window].readPtr;
     if (ptr == 0) {
-        return 0;
+        return openBus;
     }
     uint8_t value = ptr[(address - PRG_BASE) & 0x1FFF];
     if (mapper == 5 && mmc5PcmMode != 0 && address >= 0x8000 && address < 0xC000) {
@@ -1979,8 +1983,9 @@ void Cartridge::write(uint16_t address, uint8_t value) {
 }
 
 uint8_t Cartridge::readChr(uint16_t address) const {
+    uint8_t openBus = (uint8_t)(address & 0xFF);
     if (!loaded) {
-        return 0;
+        return openBus;
     }
     int window = (int)((address & 0x1FFF) >> 10);
     if (mapper == 19) {
@@ -1991,12 +1996,12 @@ uint8_t Cartridge::readChr(uint16_t address) const {
             if (ppu != 0) {
                 return ppu->readCiram((uint16_t)((reg & 0x01) * 0x0400 + (address & 0x03FF)));
             }
-            return 0;
+            return openBus;
         }
     }
     const uint8_t *ptr = chrWindows[window].readPtr;
     if (ptr == 0) {
-        return 0;
+        return openBus;
     }
     return ptr[address & 0x03FF];
 }

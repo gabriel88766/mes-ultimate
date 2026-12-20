@@ -203,6 +203,15 @@ PRG-RAM), so multi-bank switches during a frame remain pointer updates.
 Mapper implementations also avoid branching in the per-access read/write
 paths.
 
+Cartridge reads that hit no mapped PRG-ROM/PRG-RAM window, disabled
+PRG-RAM (such as MMC1/MMC3 PRG-RAM disable), or unimplemented mapper/ExRAM
+registers return the CPU open-bus value passed to `readWithOpenBus()` rather
+than zero. The plain `Cartridge::read()` helper uses zero as its open-bus
+value for standalone unit tests. Unmapped PPU pattern/CHR reads return the
+low byte of the PPU address, matching the PPU video-memory bus open bus.
+`readNametable()` mappers that return false fall back to the PPU's internal
+CIRAM, which is always present.
+
 ## Standard controllers
 
 `NesController` implements the NES-001 4021 shift-register behaviour used by
@@ -215,8 +224,10 @@ both controller ports:
 - Writing bit 0 low freezes the latched report. Each read of `$4016`
   (controller 1) or `$4017` (controller 2) returns the current bit on D0 and
   shifts the register. After eight reads further reads return 1.
-- The unconnected upper data lines return the standard open-bus `$40` pattern,
-  giving `$40` or `$41` values used by software such as Paperboy.
+- The controller port drives only bits 4-0: bit 0 carries the shift-register
+  bit and bits 1-4 read 0. Bits 7-5 repeat the previous CPU open-bus value;
+  a normal `LDA $4016` has read the operand high byte `$40` last, producing
+  `$40`/`$41` values used by software such as Paperboy.
 
 `NesBus::setControllerButtons(port, buttons)` sets the currently held buttons
 and `getControllerButtons(port)` returns that state.
