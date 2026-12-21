@@ -67,8 +67,9 @@ triangle/noise length counters, and the pulse sweep units.
 
 Reading `$4015` returns length-counter status, DMC bytes-remaining, frame IRQ
 and DMC IRQ bits, with bit 5 supplied by the CPU open-bus latch, then clears
-the frame IRQ flag. Writing `$4015` sets the channel enable bits,
-starts/stops the DMC, and clears the DMC IRQ flag.
+the frame IRQ flag. The register in `$4015` is internal to the cpu, and 
+reading `$4015` doesn't affect the open-bus latch. Writing `$4015` sets the 
+channel enable bits, starts/stops the DMC, and clears the DMC IRQ flag.
 An IRQ callback registered through `ApuNes::setIrqCallback()` drives
 `Cpu6502::setIrq()`.
 

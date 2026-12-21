@@ -70,7 +70,9 @@ uint8_t NesBus::read(uint16_t address) {
             value = cartridge->readWithOpenBus(address, openBus);
         }
     }
-    openBus = value;
+    if(address != 0x4015){
+        openBus = value;
+    }
     return value;
 }
 
