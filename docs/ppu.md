@@ -1,9 +1,9 @@
 # NES PPU, CPU bus and OAM DMA
 
-The NTSC/PAL NES PPU logic is implemented in `include/ppu_nes.hpp` and
-`src/ppu_nes.cpp`. The CPU memory map and OAM DMA controller live in
-`include/nes_bus.hpp`, `src/nes_bus.cpp`, `include/oam_dma.hpp` and
-`src/oam_dma.cpp`. No display backend is included; a rendered 256x240
+The NTSC/PAL NES PPU logic is implemented in `include/nes/ppu_nes.hpp` and
+`src/nes/ppu_nes.cpp`. The CPU memory map and OAM DMA controller live in
+`include/nes/nes_bus.hpp`, `src/nes/nes_bus.cpp`, `include/nes/oam_dma.hpp` and
+`src/nes/oam_dma.cpp`. No display backend is included; a rendered 256x240
 framebuffer and lookup helpers are kept for logic tests.
 
 ## Clocking and frame timing

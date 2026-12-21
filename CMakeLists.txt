@@ -14,16 +14,19 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia)
 add_library(mes_core
     src/hardware.cpp
     src/masterclock.cpp
-    src/cpu6502.cpp
-    src/ppu_nes.cpp
-    src/oam_dma.cpp
-    src/nes_bus.cpp
-    src/nes_controller.cpp
-    src/cartridge.cpp
-    src/apu_nes.cpp
-    src/nes_palette.cpp
+    src/nes/cpu6502.cpp
+    src/nes/ppu_nes.cpp
+    src/nes/oam_dma.cpp
+    src/nes/nes_bus.cpp
+    src/nes/nes_controller.cpp
+    src/nes/cartridge.cpp
+    src/nes/apu_nes.cpp
+    src/nes/nes_palette.cpp
 )
-target_include_directories(mes_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(mes_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/nes
+)
 
 add_executable(mes_ultimate src/main.cpp)
 target_link_libraries(mes_ultimate PRIVATE mes_core Qt6::Widgets Qt6::Multimedia)

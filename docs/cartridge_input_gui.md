@@ -2,7 +2,7 @@
 
 ## Cartridge (mappers 0, 1, 2, 3, 4, 5, 7, 19)
 
-`Cartridge` in `include/cartridge.hpp` and `src/cartridge.cpp` implements a
+`Cartridge` in `include/nes/cartridge.hpp` and `src/nes/cartridge.cpp` implements a
 CPU `Bus` for the cartridge address space and exposes a `PpuBus` adapter for
 pattern/CHR memory. It loads iNES files with `loadFile()` or in-memory iNES
 images with `loadData()`.

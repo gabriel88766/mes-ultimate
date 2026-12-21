@@ -1,6 +1,6 @@
 # NES palette output
 
-`include/nes_palette.hpp` and `src/nes_palette.cpp` convert a 6-bit PPU color
+`include/nes/nes_palette.hpp` and `src/nes/nes_palette.cpp` convert a 6-bit PPU color
 value and the three PPUMASK emphasis bits into an 8bpc sRGB value
 (`0xRRGGBB`). The palettes are hardcoded in the core library rather than
 loaded at runtime, so no external data file is needed on any platform.

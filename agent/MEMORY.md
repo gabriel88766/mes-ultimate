@@ -14,10 +14,10 @@ root `INSTALL.md`/`USAGE.md` are human-owned.
 
 ## Current notes / open items
 
-- Cartridge (`src/cartridge.cpp`) may be refactored; more mappers are planned.
+- Cartridge (`src/nes/cartridge.cpp`) may be refactored; more mappers are planned.
 - New emulators, menus and extras are planned; UI/button layout still needs
   to be defined by the human before implementation.
 - Removed stale references to `tmp/task*` from `docs/`.
 - Keep `agent/INSTALL.md` / `agent/USAGE.md` updated as the feature set grows.
-- NES palettes are hardcoded in `src/nes_palette.cpp` (pally MIT-0 data:
+- NES palettes are hardcoded in `src/nes/nes_palette.cpp` (pally MIT-0 data:
   2C02G U NTSC, 2C07 PAL, 8 emphasis sets each); see `docs/palette.md`.
