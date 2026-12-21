@@ -1,13 +1,14 @@
 #include <QApplication>
 #include <QAudioFormat>
 #include <QAudioSink>
+#include <QFileDialog>
 #include <QFocusEvent>
 #include <QImage>
 #include <QKeyEvent>
+#include <QMainWindow>
 #include <QMediaDevices>
-#include <QPainter>
+#include <QMessageBox>
 #include <QTimerEvent>
-#include <QWidget>
 #include <QElapsedTimer>
 
 #include <cstdio>
@@ -23,21 +24,26 @@
 #include "nes_controller.hpp"
 #include "oam_dma.hpp"
 #include "ppu_nes.hpp"
+#include "settings_window.hpp"
+#include "ui_mainwindow.h"
+#include "video_widget.hpp"
 
 
-class MainWindow : public QWidget {
+class MainWindow : public QMainWindow {
 public:
     MainWindow(Cartridge *newCartridge);
     ~MainWindow();
+    bool loadRom(const QString &path);
 
 protected:
-    void paintEvent(QPaintEvent *event);
+    bool eventFilter(QObject *watched, QEvent *event);
     void keyPressEvent(QKeyEvent *event);
     void keyReleaseEvent(QKeyEvent *event);
-    void focusOutEvent(QFocusEvent *event);
     void timerEvent(QTimerEvent *event);
 
 private:
+    Ui::MainWindow ui;
+    SettingsWindow *settingsWindow;
     Cartridge *cartridge;
     NesBus bus;
     Cpu6502 cpu;
@@ -47,7 +53,9 @@ private:
     MasterClock clock;
     QImage image;
     QElapsedTimer elapsed;
+    QElapsedTimer fpsTimer;
     qint64 previousNs;
+    int fpsFrameCount;
     QAudioSink *audioSink;
     QIODevice *audioDevice;
     std::vector<int16_t> audioBacklog;
@@ -61,18 +69,23 @@ private:
 
     void setup();
     void applyRegion();
+    void setRegion(bool newPal);
     void setupAudio();
     void flushAudio();
     void captureFrame();
     void setKey(int key, bool pressed);
     void releaseAllKeys();
+    void openSettings();
+    void loadRomDialog();
 };
 
 MainWindow::MainWindow(Cartridge *newCartridge) {
     cartridge = newCartridge;
+    settingsWindow = 0;
     audioSink = 0;
     audioDevice = 0;
     previousNs = 0;
+    fpsFrameCount = 0;
     audioSampleRate = 48000;
     audioChannels = 1;
     timerId = 0;
@@ -82,11 +95,22 @@ MainWindow::MainWindow(Cartridge *newCartridge) {
     cartridgeIrq = false;
     image = QImage(256, 240, QImage::Format_RGB888);
     image.fill(qRgb(0, 0, 0));
-    setFocusPolicy(Qt::StrongFocus);
+    ui.setupUi(this);
+    ui.videoWidget->setImage(image);
+    ui.videoWidget->installEventFilter(this);
+    connect(ui.actionLoadRom, &QAction::triggered, this, [this]() {
+        loadRomDialog();
+    });
+    connect(ui.actionSettings, &QAction::triggered, this, [this]() {
+        openSettings();
+    });
+    connect(ui.actionConsoleNes, &QAction::triggered, this, [this]() {
+        ui.actionConsoleNes->setChecked(true);
+    });
     setWindowTitle(QString::fromLocal8Bit("MES Ultimate"));
-    resize(768, 720);
 
     setup();
+    ui.videoWidget->setFocus();
 }
 
 MainWindow::~MainWindow() {
@@ -96,6 +120,52 @@ MainWindow::~MainWindow() {
     if (audioSink != 0) {
         audioSink->stop();
     }
+}
+
+bool MainWindow::loadRom(const QString &path) {
+    QByteArray encoded = path.toLocal8Bit();
+    if (!cartridge->loadFile(encoded.constData())) {
+        fprintf(stderr, "Error loading ROM '%s': %s\n", encoded.constData(), cartridge->getError());
+        return false;
+    }
+    bus.reset();
+    apu.reset();
+    cpu.reset();
+    ppu.reset();
+    ppu.setMirroring(cartridge->getMirroring());
+    releaseAllKeys();
+    image.fill(qRgb(0, 0, 0));
+    ui.videoWidget->setImage(image);
+    previousNs = elapsed.nsecsElapsed();
+    fpsTimer.restart();
+    fpsFrameCount = 0;
+    update();
+    return true;
+}
+
+void MainWindow::loadRomDialog() {
+    QString path = QFileDialog::getOpenFileName(this, QString("Load ROM"), QString(),
+                                                QString("NES ROMs (*.nes);;All Files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    if (!loadRom(path)) {
+        QMessageBox::warning(this, "Load ROM",
+                             QString("Error loading ROM:\n%1").arg(QString::fromLocal8Bit(cartridge->getError())));
+    }
+}
+
+void MainWindow::openSettings() {
+    if (settingsWindow == 0) {
+        settingsWindow = new SettingsWindow(this);
+        settingsWindow->setRegionChangedCallback([](void *ctx, bool pal) {
+            static_cast<MainWindow *>(ctx)->setRegion(pal);
+        }, this);
+        settingsWindow->setPal(pal);
+    }
+    settingsWindow->show();
+    settingsWindow->raise();
+    settingsWindow->activateWindow();
 }
 
 void MainWindow::setupAudio() {
@@ -233,6 +303,14 @@ void MainWindow::applyRegion() {
     cartridge->setDivider(pal ? 16 : 12);
 }
 
+void MainWindow::setRegion(bool newPal) {
+    pal = newPal;
+    applyRegion();
+    if (settingsWindow != 0) {
+        settingsWindow->setPal(pal);
+    }
+}
+
 void MainWindow::setup() {
     setupAudio();
     cpu.setBus(&bus);
@@ -276,7 +354,9 @@ void MainWindow::setup() {
     bus.setControllerButtons(1, 0);
     cpu.reset();
     elapsed.start();
+    fpsTimer.start();
     previousNs = 0;
+    fpsFrameCount = 0;
     timerId = startTimer(1, Qt::PreciseTimer);
 }
 
@@ -337,23 +417,21 @@ void MainWindow::releaseAllKeys() {
     bus.setControllerButtons(0, 0);
 }
 
-void MainWindow::paintEvent(QPaintEvent *event) {
-    (void)event;
-    QPainter painter(this);
-    painter.fillRect(rect(), Qt::black);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-    int width = this->width();
-    int height = this->height();
-    int scaleX = width / 256;
-    int scaleY = height / 240;
-    int scale = scaleX < scaleY ? scaleX : scaleY;
-    if (scale < 1) {
-        scale = 1;
+bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == ui.videoWidget) {
+        if (event->type() == QEvent::KeyPress) {
+            keyPressEvent(static_cast<QKeyEvent *>(event));
+            return true;
+        }
+        if (event->type() == QEvent::KeyRelease) {
+            keyReleaseEvent(static_cast<QKeyEvent *>(event));
+            return true;
+        }
+        if (event->type() == QEvent::FocusOut) {
+            releaseAllKeys();
+        }
     }
-    int drawWidth = 256 * scale;
-    int drawHeight = 240 * scale;
-    QRect target((width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
-    painter.drawImage(target, image);
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::keyPressEvent(QKeyEvent *event) {
@@ -363,8 +441,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
     }
     if (event->key() == Qt::Key_P) {
         if (!event->isAutoRepeat()) {
-            pal = !pal;
-            applyRegion();
+            setRegion(!pal);
             fprintf(stderr, "Video region: %s\n", pal ? "PAL" : "NTSC");
         }
         return;
@@ -378,11 +455,6 @@ void MainWindow::keyReleaseEvent(QKeyEvent *event) {
     if (!event->isAutoRepeat()) {
         setKey(event->key(), false);
     }
-}
-
-void MainWindow::focusOutEvent(QFocusEvent *event) {
-    (void)event;
-    releaseAllKeys();
 }
 
 void MainWindow::timerEvent(QTimerEvent *event) {
@@ -418,23 +490,27 @@ void MainWindow::timerEvent(QTimerEvent *event) {
     }
     flushAudio();
     if (frameUpdated) {
-        update();
+        ui.videoWidget->setImage(image);
+        fpsFrameCount++;
+        qint64 fpsElapsed = fpsTimer.elapsed();
+        if (fpsElapsed >= 500) {
+            double fps = (double)fpsFrameCount * 1000.0 / (double)fpsElapsed;
+            setWindowTitle(QString("MES Ultimate - %1 FPS").arg(fps, 0, 'f', 1));
+            fpsFrameCount = 0;
+            fpsTimer.restart();
+        }
     }
 }
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s <rom.nes>\n", argv[0]);
-        return 1;
-    }
     Cartridge cartridge;
-    if (!cartridge.loadFile(argv[1])) {
-        fprintf(stderr, "Error loading ROM '%s': %s\n", argv[1], cartridge.getError());
-        return 2;
-    }
     MainWindow window(&cartridge);
-    window.setWindowTitle(QString("MES Ultimate - %1").arg(QString::fromLocal8Bit(argv[1])));
+    if (argc >= 2) {
+        if (!window.loadRom(QString::fromLocal8Bit(argv[1]))) {
+            return 2;
+        }
+    }
     window.show();
     return app.exec();
 }

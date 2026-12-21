@@ -11,6 +11,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia)
 
+set(CMAKE_AUTOUIC ON)
+set(CMAKE_AUTOUIC_SEARCH_PATHS ${CMAKE_CURRENT_SOURCE_DIR}/ui)
+
 add_library(mes_core
     src/hardware.cpp
     src/masterclock.cpp
@@ -28,7 +31,13 @@ target_include_directories(mes_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include/nes
 )
 
-add_executable(mes_ultimate src/main.cpp)
+add_executable(mes_ultimate
+    src/main.cpp
+    src/video_widget.cpp
+    src/settings_window.cpp
+    ui/mainwindow.ui
+    ui/settingswindow.ui
+)
 target_link_libraries(mes_ultimate PRIVATE mes_core Qt6::Widgets Qt6::Multimedia)
 
 option(MES_BUILD_TESTS "Build test programs" ON)

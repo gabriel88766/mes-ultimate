@@ -122,8 +122,16 @@ open-bus value.
 Run a ROM in the Qt6 window:
 
 ```sh
-./build/mes_ultimate path/to/rom.nes
+./build/mes_ultimate [path/to/rom.nes]
 ```
+
+The ROM path is optional; with no argument the window opens and a ROM can be
+loaded from the `Load ROM` menu. The menu bar contains `Load ROM`,
+`Select Console: NES`, `Settings` and `Tools`. `Settings` opens a separate
+window with a sidebar (`Video`, `Audio`, `Input`, `Options`); the Video page
+selects NTSC or PAL. Audio, Input, Options and Tools are placeholders for now.
+The title bar shows a live FPS counter. The UI forms live in `ui/` and are
+processed with Qt's `AUTOUIC`, so they can be edited in Qt Designer.
 
 Keys: Z=A, X=B, Shift=Select, Enter=Start, arrows=D-pad, P=temporary
 NTSC/PAL region toggle, Escape=close. The P toggle switches the PPU

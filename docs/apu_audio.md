@@ -23,6 +23,10 @@ cycle; OAM DMA selects 513 versus 514 cycles from the write parity; frame
 counter steps occur on PUT phases. No APU get/put-cycle integration is
 required elsewhere.
 
+`ApuNes::reset()` resets channels, frame-sequencer state and filters while
+preserving the configured sample rate, region and callbacks (used when the
+frontend loads a new ROM).
+
 ## Frame counter
 
 `$4017` writes select the 4-step or 5-step sequence, set the interrupt

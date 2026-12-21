@@ -535,6 +535,25 @@ ApuNes::ApuNes() {
     applyRegion();
 }
 
+void ApuNes::reset() {
+    pulse1.reset(true);
+    pulse2.reset(false);
+    triangle.reset();
+    noise.reset(pal);
+    dmc.reset(pal);
+    fiveStep = false;
+    irqInhibit = false;
+    frameIrq = false;
+    frameCycle = 0;
+    frameResetDelay = 0;
+    frameResetPending = false;
+    frameResetValue = 0;
+    cpuCycle = 0;
+    setSampleRate(sampleRate);
+    applyRegion();
+    updateIrq();
+}
+
 void ApuNes::applyRegion() {
     cpuClockRate = pal ? CPU_CLOCK_RATE_PAL : CPU_CLOCK_RATE_NTSC;
     if (pal) {

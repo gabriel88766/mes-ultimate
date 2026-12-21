@@ -18,9 +18,10 @@ PPUMASK emphasis bits. `test_apu` covers the APU channels, NTSC/PAL
 frame counter GET/PUT timing and region switching, noise/DMC period tables,
 mixer tables, NTSC/PAL audio sample generation and DMC DMA stall integration.
 `test_ppu` additionally covers PPU PAL/NTSC region switching, PAL frame and
-VBlank timing and PAL OAM refresh. The Qt6 frontend can be smoke-tested with:
+VBlank timing and PAL OAM refresh. The Qt6 frontend can be smoke-tested with or without a ROM:
 
 ```sh
+./build/mes_ultimate
 ./build/mes_ultimate <rom.nes>
 ```
 

@@ -45,6 +45,11 @@ uint8_t *NesBus::getRam() {
     return ram;
 }
 
+void NesBus::reset() {
+    openBus = 0;
+    memset(ram, 0, sizeof(ram));
+}
+
 uint8_t NesBus::read(uint16_t address) {
     uint8_t value = openBus;
     if (address < 0x2000) {

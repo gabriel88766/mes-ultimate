@@ -17,6 +17,7 @@ public:
     void setCartridgeBus(Bus *newCartridge);
     void setControllerButtons(int port, uint8_t buttons);
     uint8_t getControllerButtons(int port) const;
+    void reset();
     uint8_t read(uint16_t address);
     void write(uint16_t address, uint8_t value);
     uint8_t *getRam();

@@ -234,16 +234,27 @@ and `getControllerButtons(port)` returns that state.
 
 ## Qt6 window
 
-`src/main.cpp` builds the `mes_ultimate` executable. It requires Qt6 Widgets
-and Qt6 Multimedia (for audio output), uses no display/audio backend in the
-core library, and accepts a ROM path argument:
+`src/main.cpp` builds the `mes_ultimate` executable together with
+`src/video_widget.cpp`, `src/settings_window.cpp`, and the Designer-compatible
+forms `ui/mainwindow.ui` and `ui/settingswindow.ui` (processed by CMake
+`AUTOUIC`). It requires Qt6 Widgets and Qt6 Multimedia (for audio output),
+uses no display/audio backend in the core library, and accepts an optional
+ROM path argument:
 
 ```sh
 ./build/mes_ultimate path/to/rom.nes
 ```
 
-The window renders the PPU 256x240 framebuffer using a 64-entry NES RGB
-palette, integer-scaled with nearest-neighbour sampling, and paces emulation
+The main window has a standard menu bar with `Load ROM` (file dialog),
+`Select Console: NES`, `Settings`, and `Tools`. `Settings` opens a separate
+window with a sidebar (`Video`, `Audio`, `Input`, `Options`); the Video page
+selects the NTSC/PAL region. The Audio, Input, Options and Tools entries are
+placeholders for now. The window title shows a live FPS counter instead of
+the loaded ROM path.
+
+The window renders the PPU 256x240 framebuffer with the region-specific
+palette and PPUMASK emphasis bits described in `docs/palette.md`,
+integer-scaled with nearest-neighbour sampling, and paces emulation
 with the real-time master clock (21.477272 MHz NTSC or 26.601712 MHz PAL).
 The PPU divider is 4 on NTSC and 5 on PAL; the CPU, APU and DMA dividers are
 12 and 16 respectively. The CPU runs with decimal mode disabled

@@ -7,6 +7,7 @@ class ApuNes : public Hardware {
 public:
     ApuNes();
     void setPal(bool value);
+    void reset();
     bool isPal() const;
     void setIrqCallback(void (*callback)(void *, bool), void *context);
     void setSampleRate(int rate);
