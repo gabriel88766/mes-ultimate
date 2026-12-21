@@ -45,6 +45,10 @@ framebuffer and lookup helpers are kept for logic tests.
 
 ## Rendering and framebuffer
 
+- The 256x240 framebuffer stores 6-bit palette indexes (`getPixelColor()`)
+  with greyscale masking applied; the frontend converts them to RGB with the
+  region-specific tables and PPUMASK emphasis bits described in
+  `docs/palette.md`.
 - The 256x240 framebuffer is always drawn in full for both regions,
   including the rows and columns that would be hidden by CRT overscan. PAL
   overscan/border blanking is not applied to the framebuffer; adding an
@@ -167,4 +171,3 @@ DMA and DMC/OAM collision tests live in `tests/test_apu.cpp`.
   PPU sprite evaluation, PPU sprite priority, PPU OAM, PPU frame timing,
   PPU power up state, NMI, CPU memory map, Cycle reference chart, PAL video,
   Overscan, NTSC video
-- Task 2 source documents under `tmp/task2/`

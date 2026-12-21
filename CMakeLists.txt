@@ -21,6 +21,7 @@ add_library(mes_core
     src/nes_controller.cpp
     src/cartridge.cpp
     src/apu_nes.cpp
+    src/nes_palette.cpp
 )
 target_include_directories(mes_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
@@ -46,6 +47,10 @@ if(MES_BUILD_TESTS)
     add_executable(test_apu tests/test_apu.cpp)
     target_link_libraries(test_apu PRIVATE mes_core)
     add_test(NAME apu_unit COMMAND test_apu)
+
+    add_executable(test_palette tests/test_palette.cpp)
+    target_link_libraries(test_palette PRIVATE mes_core)
+    add_test(NAME palette_unit COMMAND test_palette)
 
     add_executable(klaus_runner tests/klaus_runner.cpp)
     target_link_libraries(klaus_runner PRIVATE mes_core)

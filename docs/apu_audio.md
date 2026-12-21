@@ -249,5 +249,4 @@ tests covering the start, middle, second-to-last and last OAM PUT positions.
 
 - NESdev Wiki: APU, APU basics, APU Pulse, APU Triangle, APU Noise, APU
   DMC, APU Envelope, APU Length Counter, APU Frame Counter, APU Mixer, DMA
-- blargg's NES APU Sound Hardware Reference (`tmp/task4/apu_ref.txt`)
-- Task 4 source documents under `tmp/task4/`
+- blargg's NES APU Sound Hardware Reference

@@ -1,0 +1,23 @@
+# Agent memory
+
+This directory (`agent/`) is the agent-owned working area. It is not the
+official documentation; `docs/` holds maintained subsystem docs, and the
+root `INSTALL.md`/`USAGE.md` are human-owned.
+
+## Persistence convention
+
+- `agent/INSTALL.md` and `agent/USAGE.md`: drafts kept in sync with the
+  current implementation; humans copy relevant parts into the official files.
+- `agent/MEMORY.md`: this file. Running notes, decisions, open tasks and
+  design ideas that should survive across sessions. Update it when a new
+  longer-lived decision or pending task appears instead of relying on `tmp/`.
+
+## Current notes / open items
+
+- Cartridge (`src/cartridge.cpp`) may be refactored; more mappers are planned.
+- New emulators, menus and extras are planned; UI/button layout still needs
+  to be defined by the human before implementation.
+- Removed stale references to `tmp/task*` from `docs/`.
+- Keep `agent/INSTALL.md` / `agent/USAGE.md` updated as the feature set grows.
+- NES palettes are hardcoded in `src/nes_palette.cpp` (pally MIT-0 data:
+  2C02G U NTSC, 2C07 PAL, 8 emphasis sets each); see `docs/palette.md`.

@@ -7,6 +7,7 @@
 ./build/test_ppu
 ./build/test_task3
 ./build/test_apu
+./build/test_palette
 ```
 
 ## Run a Klaus test image
