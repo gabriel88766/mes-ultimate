@@ -12,7 +12,7 @@ cmake -S . -B build -G Ninja
 cmake --build build
 ```
 
-- You can use the emulator by executing the file build/mes-ultimate in Linux. 
+- You can use the emulator by executing the file build/mes_ultimate in Linux. 
 - Not yet tested on Windows and MacOS.
 
 ## Tests

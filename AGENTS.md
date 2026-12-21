@@ -1,7 +1,7 @@
 ## STRUCTURE AND GENERAL
 
 - You are allowed to read, create, rename, delete and move any file and directory, except those under /roms, /docs-human and the files AGENTS.md INSTALL.md README.md USAGE.md
-- You will modify the files local/INSTALL.md and local/USAGE.md as a draft to humans working with you currently, humans will write INSTALL.md and USAGE.md from those files
+- You will modify the files agent/INSTALL.md and agent/USAGE.md as a draft to humans working with you currently, humans will write INSTALL.md and USAGE.md from those files
 - You must not commit files under roms/, local/ and tmp/
 - You may structure src/, include/, tests/, local/, docs/ and tmp/ the way you want to
 - Files under /docs are maintained by both humans and AI agents. Do not overwrite existing documentation without inspecting its contents and preserving relevant information
@@ -11,14 +11,15 @@
 - Make the code under /src and includes under /include
 - You are allowed to use any CLI toolkit to inspect image/pdf/audio etc...
 - Some urls may be blocked to AI, if you need any file, give me the command you tried to run and I will try to get the file for you
-- You should not write or read from files outside this directory, this includes /tmp
+- You must not write or read from files outside this directory, this includes /tmp
+- You are encouraged to commit your changes to the local repository after the task is complete.
 
 ## CODE
 
 - The repository will be written 100% in C++ (except dependencies) using C-like syntax
 - Try to match the coding style of current files.
 - Avoid using auto, shared\_ptr/unique\_ptr,dynamic/const/reinterpret cast and other modern C++ features. Incremental (TBD) list of allowed: class/structs with operators and methods and templates; STL containers (vector, map, set, stack, queue, unordered\_map, unordered\_set, array); static\_cast
-- Avoid declaring methods in .hpp
+- Avoid defining methods in .hpp
 - Prefer concise, straightforward implementations. Avoid unnecessary abstractions, excessive comments, redundant wrappers and overengineering
 - Dependencies must be compatible with Linux, Windows and MacOS. You will use cmake
 - Use FetchContent to include dependencies whenever possible, subject to license compatibility. Only fetch dependencies whose licenses permit their intended use, including modification and redistribution when applicable. Always specify a fixed version or commit hash
