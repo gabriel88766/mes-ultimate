@@ -130,6 +130,7 @@ private:
     void initializeMapper();
     void mapperWrite(uint16_t address, uint8_t value, bool consecutive);
     void mapUxromBanks();
+    void mapMapper71Banks();
     void mapCnromBanks();
     void mapAxromBanks();
     void mapMmc1Banks();

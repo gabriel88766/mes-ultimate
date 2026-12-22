@@ -1,6 +1,6 @@
 # Cartridge, controllers and Qt6 frontend
 
-## Cartridge (mappers 0, 1, 2, 3, 4, 5, 7, 19)
+## Cartridge (mappers 0, 1, 2, 3, 4, 5, 7, 19, 71)
 
 `Cartridge` in `include/nes/cartridge.hpp` and `src/nes/cartridge.cpp` implements a
 CPU `Bus` for the cartridge address space and exposes a `PpuBus` adapter for
@@ -11,7 +11,7 @@ Mapper numbers use the standard iNES header fields (flags 6 bits 4-7 and
 flags 7 bits 0-3). NES 2.0 extended mapper bits 8-11 are also folded into
 the mapper number, but other NES 2.0 header fields are not implemented.
 Implemented mappers are 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM),
-4 (MMC3), 5 (MMC5), 7 (AxROM) and 19 (Namco 129/163). Bank selects are masked to the physical
+4 (MMC3), 5 (MMC5), 7 (AxROM), 19 (Namco 129/163) and 71 (Codemasters). Bank selects are masked to the physical
 bank count, which is a power of two, so selecting bank 10 on an 8-bank ROM
 selects bank 2.
 
@@ -144,6 +144,16 @@ Mapper-7 (AxROM) behaviour:
   (single-screen lower when clear, single-screen upper when set).
 - CHR is fixed 8 KiB CHR-ROM or CHR-RAM.
 - Caveat: bus conflicts on AMROM/AOROM boards are not modelled.
+
+Mapper-71 (Codemasters) behaviour:
+
+- 16 KiB switchable PRG-ROM bank at `$8000-$BFFF` and fixed last 16 KiB
+  bank at `$C000-$FFFF`; writes to `$C000-$FFFF` select the bank from bits
+  0-3. There is no PRG-RAM window.
+- CHR is 8 KiB CHR-RAM (or fixed CHR-ROM if present in the header).
+- Writes to `$9000-$9FFF` select 1-screen nametable mirroring from bit 4
+  (single-screen lower when clear, upper when set), matching Fire Hawk;
+  writes to `$8000-$8FFF` are ignored for mirroring compatibility.
 
 Mapper-19 (Namco 129/163) behaviour:
 

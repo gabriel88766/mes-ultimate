@@ -220,6 +220,39 @@ struct IrqCapture {
     bool line;
 };
 
+static void testMapper71Codemasters() {
+    // 128 KiB PRG (8 16 KiB banks), CHR RAM, vertical arrangement from header.
+    std::vector<uint8_t> rom = makeMappedRom(8, 0, 71, 0x10, 0);
+    Cartridge cart;
+    check(cart.loadData(&rom[0], rom.size()), "load mapper 71 Codemasters");
+    checkEq(cart.getMapper(), 71, "mapper 71 number");
+    check(cart.hasChrRam(), "mapper 71 uses CHR RAM");
+    check(!cart.hasPrgRam(), "mapper 71 has no PRG RAM");
+    check(cart.getMirroring() == PPU_MIRROR_VERTICAL, "mapper 71 initial header mirroring");
+    checkEq(cart.read(0x8000), 0x10, "mapper 71 initial switchable bank 0");
+    checkEq(cart.read(0xA000), 0x18, "mapper 71 switchable bank 0 second 8K");
+    checkEq(cart.read(0xC000), 0x80, "mapper 71 fixed last 16K bank at $C000");
+    checkEq(cart.read(0xE000), 0x88, "mapper 71 fixed last 16K bank at $E000");
+    cart.write(0xC000, 3);
+    checkEq(cart.read(0x8000), 0x40, "mapper 71 select 16K bank 3");
+    checkEq(cart.read(0xA000), 0x48, "mapper 71 bank 3 second 8K");
+    checkEq(cart.read(0xC000), 0x80, "mapper 71 fixed bank unchanged after switch");
+    cart.write(0xFFFF, 0xFF);
+    checkEq(cart.read(0x8000), 0x80, "mapper 71 bank select uses low 4 bits and masks to ROM size");
+    cart.write(0x8000, 2);
+    checkEq(cart.read(0x8000), 0x80, "mapper 71 ignores bank writes at $8000");
+    cart.write(0x9000, 0x10);
+    check(cart.getMirroring() == PPU_MIRROR_SINGLE_UPPER, "mapper 71 $9000 bit4 selects upper 1-screen");
+    cart.write(0x9FFF, 0x00);
+    check(cart.getMirroring() == PPU_MIRROR_SINGLE_LOWER, "mapper 71 $9000-9FFF bit4 selects lower 1-screen");
+    cart.write(0xA000, 0x10);
+    check(cart.getMirroring() == PPU_MIRROR_SINGLE_LOWER, "mapper 71 ignores mirroring writes outside $9000-9FFF");
+    cart.write(0x6000, 0x5A);
+    checkEq(cart.read(0x6000), 0, "mapper 71 has no PRG RAM window");
+    cart.writeChr(0x1234, 0xE1);
+    checkEq(cart.readChr(0x1234), 0xE1, "mapper 71 CHR RAM write/read");
+}
+
 static void testMapper4Mmc3() {
     // 128 KiB PRG (16 8 KiB banks), 32 KiB CHR (32 1 KiB banks).
     std::vector<uint8_t> rom = makeMappedRom(8, 4, 4, 0x10, 0x40);
@@ -1152,6 +1185,7 @@ int main() {
     testMapper2Uxrom();
     testMapper3Cnrom();
     testMapper7Axrom();
+    testMapper71Codemasters();
     testTrainerAndErrors();
     testControllerReads();
 

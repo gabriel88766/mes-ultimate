@@ -109,7 +109,7 @@ latency details.
 
 ## Using the cartridge, controllers and Qt6 window
 
-Load iNES images for mappers 0, 1, 2, 3, 4, 5, 7 and 19 with `Cartridge::loadFile()` (or `loadData()`),
+Load iNES images for mappers 0, 1, 2, 3, 4, 5, 7, 19 and 71 with `Cartridge::loadFile()` (or `loadData()`),
 connect the cartridge as both CPU bus (`NesBus::setCartridgeBus()`) and PPU
 bus (`PpuNes::setPpuBus(cart.getPpuBus())`), and copy its mirroring into the
 PPU with `setMirroring(cart.getMirroring())`.
@@ -142,5 +142,5 @@ always use binary arithmetic. The window plays APU audio when a
 compatible Qt audio output device is available; otherwise it reports a
 message on stderr and continues silently. The current frontend supports
 mappers 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3), 5 (MMC5),
-7 (AxROM) and 19 (Namco 129/163); unsupported ROMs report an error on
+7 (AxROM), 19 (Namco 129/163) and 71 (Codemasters); unsupported ROMs report an error on
 stderr and exit.

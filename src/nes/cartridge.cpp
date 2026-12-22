@@ -214,7 +214,7 @@ bool Cartridge::loadData(const uint8_t *data, size_t size) {
     }
     if (!(headerMapper == 0 || headerMapper == 1 || headerMapper == 2 ||
           headerMapper == 3 || headerMapper == 4 || headerMapper == 5 ||
-          headerMapper == 7 || headerMapper == 19)) {
+          headerMapper == 7 || headerMapper == 19 || headerMapper == 71)) {
         char buffer[80];
         snprintf(buffer, sizeof(buffer), "Unsupported mapper %d", headerMapper);
         error = buffer;
@@ -247,7 +247,7 @@ bool Cartridge::loadData(const uint8_t *data, size_t size) {
     } else {
         mirroring = ((flags6 & 0x01) != 0) ? PPU_MIRROR_HORIZONTAL : PPU_MIRROR_VERTICAL;
     }
-    prgRamPresent = true;
+    prgRamPresent = (mapper != 71);
     chrRamEnabled = (chrUnits == 0);
 
     prgRom.resize(prgSize);
@@ -393,6 +393,21 @@ void Cartridge::mapUxromBanks() {
         return;
     }
     int selected = maskBank(prgBank16, prg16Count);
+    int fixed = prg16Count - 1;
+    setPrgWindow(1, &prgRom[(size_t)selected * 16384], 0);
+    setPrgWindow(2, &prgRom[(size_t)selected * 16384 + PRG_WINDOW_SIZE], 0);
+    setPrgWindow(3, &prgRom[(size_t)fixed * 16384], 0);
+    setPrgWindow(4, &prgRom[(size_t)fixed * 16384 + PRG_WINDOW_SIZE], 0);
+    mapChrWindowsForBank(0);
+}
+
+void Cartridge::mapMapper71Banks() {
+    clearBanks();
+    int prg16Count = (int)(prgRom.size() / 16384);
+    if (prg16Count <= 0) {
+        return;
+    }
+    int selected = maskBank(prgBank16 & 0x0F, prg16Count);
     int fixed = prg16Count - 1;
     setPrgWindow(1, &prgRom[(size_t)selected * 16384], 0);
     setPrgWindow(2, &prgRom[(size_t)selected * 16384 + PRG_WINDOW_SIZE], 0);
@@ -1794,6 +1809,9 @@ void Cartridge::initializeMapper() {
     case 7:
         mapAxromBanks();
         break;
+    case 71:
+        mapMapper71Banks();
+        break;
     default:
         mapNromBanks();
         break;
@@ -1885,6 +1903,16 @@ void Cartridge::mapperWrite(uint16_t address, uint8_t value, bool consecutive) {
     case 7:
         axromLatch = value;
         mapAxromBanks();
+        break;
+    case 71:
+        if (address >= 0x9000 && address < 0xA000) {
+            mirroring = ((value & 0x10) != 0) ? PPU_MIRROR_SINGLE_UPPER
+                                               : PPU_MIRROR_SINGLE_LOWER;
+            updateMirroring();
+        } else if (address >= 0xC000) {
+            prgBank16 = value & 0x0F;
+            mapMapper71Banks();
+        }
         break;
     default:
         break;
