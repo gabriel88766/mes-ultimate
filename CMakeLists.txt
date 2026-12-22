@@ -22,7 +22,8 @@ add_library(mes_core
     src/nes/oam_dma.cpp
     src/nes/nes_bus.cpp
     src/nes/nes_controller.cpp
-    src/nes/cartridge.cpp
+    src/nes/cartridge_nes.cpp
+    src/nes/nes_system.cpp
     src/nes/apu_nes.cpp
     src/nes/nes_palette.cpp
 )
@@ -52,9 +53,13 @@ if(MES_BUILD_TESTS)
     target_link_libraries(test_ppu PRIVATE mes_core)
     add_test(NAME ppu_unit COMMAND test_ppu)
 
-    add_executable(test_task3 tests/test_task3.cpp)
-    target_link_libraries(test_task3 PRIVATE mes_core)
-    add_test(NAME cartridge_controller COMMAND test_task3)
+    add_executable(test_cartridge tests/test_cartridge.cpp)
+    target_link_libraries(test_cartridge PRIVATE mes_core)
+    add_test(NAME cartridge_unit COMMAND test_cartridge)
+
+    add_executable(test_misc tests/test_misc.cpp)
+    target_link_libraries(test_misc PRIVATE mes_core)
+    add_test(NAME misc_unit COMMAND test_misc)
 
     add_executable(test_apu tests/test_apu.cpp)
     target_link_libraries(test_apu PRIVATE mes_core)

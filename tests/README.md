@@ -11,18 +11,21 @@ ctest --test-dir build --output-on-failure
 `test_cpu6502` contains unit tests for instruction behaviour, flags, bus
 transactions and interrupt timing. `test_ppu` contains unit tests for PPU
 registers, rendering, sprite behaviour, NES bus mapping and OAM DMA timing.
-`test_task3` covers the iNES cartridge loader, CHR/PRG memory, mappers
-0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3), 5 (MMC5),
-7 (AxROM), 19 (Namco 129/163) and 71 (Codemasters), and standard controller reads. `test_palette` covers the NTSC/PAL palette tables, emphasis entries and
+`test_cartridge` covers the iNES cartridge loader, CHR/PRG memory, and
+mappers 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3), 5 (MMC5),
+7 (AxROM), 19 (Namco 129/163) and 71 (Codemasters). `test_misc` covers
+non-cartridge NES integration: standard controller reads, NES bus open-bus
+behavior, PPU writes/reads to cartridge CHR-RAM, and unmapped PPU CHR
+fallback. `test_palette` covers the NTSC/PAL palette tables, emphasis entries and
 PPUMASK emphasis bits. `test_apu` covers the APU channels, NTSC/PAL
 frame counter GET/PUT timing and region switching, noise/DMC period tables,
 mixer tables, NTSC/PAL audio sample generation and DMC DMA stall integration.
 `test_ppu` additionally covers PPU PAL/NTSC region switching, PAL frame and
-VBlank timing and PAL OAM refresh. The Qt6 frontend can be smoke-tested with or without a ROM:
+VBlank timing and PAL OAM refresh. The Qt6 frontend can be smoke-tested
+without command-line arguments (load a ROM from the menu):
 
 ```sh
 ./build/mes_ultimate
-./build/mes_ultimate <rom.nes>
 ```
 
 

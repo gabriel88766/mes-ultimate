@@ -1,29 +1,20 @@
 #include <QApplication>
 #include <QAudioFormat>
 #include <QAudioSink>
+#include <QElapsedTimer>
 #include <QFileDialog>
-#include <QFocusEvent>
 #include <QImage>
 #include <QKeyEvent>
 #include <QMainWindow>
 #include <QMediaDevices>
 #include <QMessageBox>
 #include <QTimerEvent>
-#include <QElapsedTimer>
 
 #include <cstdio>
-#include <cstring>
 #include <vector>
 
-#include "apu_nes.hpp"
-#include "cartridge.hpp"
-#include "cpu6502.hpp"
-#include "masterclock.hpp"
-#include "nes_bus.hpp"
-#include "nes_palette.hpp"
-#include "nes_controller.hpp"
-#include "oam_dma.hpp"
-#include "ppu_nes.hpp"
+#include "emulator.hpp"
+#include "nes_system.hpp"
 #include "settings_window.hpp"
 #include "ui_mainwindow.h"
 #include "video_widget.hpp"
@@ -31,7 +22,7 @@
 
 class MainWindow : public QMainWindow {
 public:
-    MainWindow(Cartridge *newCartridge);
+    MainWindow();
     ~MainWindow();
     bool loadRom(const QString &path);
 
@@ -44,13 +35,7 @@ protected:
 private:
     Ui::MainWindow ui;
     SettingsWindow *settingsWindow;
-    Cartridge *cartridge;
-    NesBus bus;
-    Cpu6502 cpu;
-    PpuNes ppu;
-    OamDma dma;
-    ApuNes apu;
-    MasterClock clock;
+    Emulator *emulator;
     QImage image;
     QElapsedTimer elapsed;
     QElapsedTimer fpsTimer;
@@ -62,14 +47,9 @@ private:
     int audioSampleRate;
     int audioChannels;
     int timerId;
-    uint8_t buttons;
-    bool pal;
-    bool apuIrq;
-    bool cartridgeIrq;
 
     void setup();
-    void applyRegion();
-    void setRegion(bool newPal);
+    void setupNES();
     void setupAudio();
     void flushAudio();
     void captureFrame();
@@ -79,9 +59,9 @@ private:
     void loadRomDialog();
 };
 
-MainWindow::MainWindow(Cartridge *newCartridge) {
-    cartridge = newCartridge;
+MainWindow::MainWindow() {
     settingsWindow = 0;
+    emulator = 0;
     audioSink = 0;
     audioDevice = 0;
     previousNs = 0;
@@ -89,14 +69,7 @@ MainWindow::MainWindow(Cartridge *newCartridge) {
     audioSampleRate = 48000;
     audioChannels = 1;
     timerId = 0;
-    buttons = 0;
-    pal = false;
-    apuIrq = false;
-    cartridgeIrq = false;
-    image = QImage(256, 240, QImage::Format_RGB888);
-    image.fill(qRgb(0, 0, 0));
     ui.setupUi(this);
-    ui.videoWidget->setImage(image);
     ui.videoWidget->installEventFilter(this);
     connect(ui.actionLoadRom, &QAction::triggered, this, [this]() {
         loadRomDialog();
@@ -120,20 +93,20 @@ MainWindow::~MainWindow() {
     if (audioSink != 0) {
         audioSink->stop();
     }
+    delete emulator;
 }
 
 bool MainWindow::loadRom(const QString &path) {
     QByteArray encoded = path.toLocal8Bit();
-    if (!cartridge->loadFile(encoded.constData())) {
-        fprintf(stderr, "Error loading ROM '%s': %s\n", encoded.constData(), cartridge->getError());
+    if (emulator == 0 || !emulator->loadRom(encoded.constData())) {
+        fprintf(stderr, "Error loading ROM '%s': %s\n", encoded.constData(),
+                emulator != 0 ? emulator->getError() : "No emulator");
         return false;
     }
-    bus.reset();
-    apu.reset();
-    cpu.reset();
-    ppu.reset();
-    ppu.setMirroring(cartridge->getMirroring());
     releaseAllKeys();
+    if (image.width() != emulator->getWidth() || image.height() != emulator->getHeight()) {
+        image = QImage(emulator->getWidth(), emulator->getHeight(), QImage::Format_RGB888);
+    }
     image.fill(qRgb(0, 0, 0));
     ui.videoWidget->setImage(image);
     previousNs = elapsed.nsecsElapsed();
@@ -145,13 +118,13 @@ bool MainWindow::loadRom(const QString &path) {
 
 void MainWindow::loadRomDialog() {
     QString path = QFileDialog::getOpenFileName(this, QString("Load ROM"), QString(),
-                                                QString("NES ROMs (*.nes);;All Files (*)"));
+                                                QString("ROM files (*);;All Files (*)"));
     if (path.isEmpty()) {
         return;
     }
     if (!loadRom(path)) {
         QMessageBox::warning(this, "Load ROM",
-                             QString("Error loading ROM:\n%1").arg(QString::fromLocal8Bit(cartridge->getError())));
+                             QString("Error loading ROM:\n%1").arg(QString::fromLocal8Bit(emulator->getError())));
     }
 }
 
@@ -159,9 +132,12 @@ void MainWindow::openSettings() {
     if (settingsWindow == 0) {
         settingsWindow = new SettingsWindow(this);
         settingsWindow->setRegionChangedCallback([](void *ctx, bool pal) {
-            static_cast<MainWindow *>(ctx)->setRegion(pal);
+            MainWindow *window = static_cast<MainWindow *>(ctx);
+            if (window->emulator != 0) {
+                window->emulator->setPal(pal);
+            }
         }, this);
-        settingsWindow->setPal(pal);
+        settingsWindow->setPal(emulator != 0 && emulator->isPal());
     }
     settingsWindow->show();
     settingsWindow->raise();
@@ -218,7 +194,7 @@ void MainWindow::setupAudio() {
 void MainWindow::flushAudio() {
     int16_t chunk[1024];
     int count;
-    while ((count = apu.readSamples(chunk, 1024)) > 0) {
+    while (emulator != 0 && (count = emulator->readSamples(chunk, 1024)) > 0) {
         audioBacklog.insert(audioBacklog.end(), chunk, chunk + count);
     }
     if (audioSink == 0 || audioDevice == 0) {
@@ -274,7 +250,7 @@ void MainWindow::flushAudio() {
             stereo[i * 2] = audioBacklog[i];
             stereo[i * 2 + 1] = audioBacklog[i];
         }
-        qint64 written = audioDevice->write((const char *)stereo, (qint64)(n * 4));
+        qint64 written = audioDevice->write((const char *)&stereo, (qint64)(n * 4));
         if (written <= 0) {
             break;
         }
@@ -293,66 +269,18 @@ void MainWindow::flushAudio() {
     }
 }
 
-void MainWindow::applyRegion() {
-    ppu.setPal(pal);
-    apu.setPal(pal);
-    ppu.setDivider(pal ? 5 : 4);
-    cpu.setDivider(pal ? 16 : 12);
-    dma.setDivider(pal ? 16 : 12);
-    apu.setDivider(pal ? 16 : 12);
-    cartridge->setDivider(pal ? 16 : 12);
-}
-
-void MainWindow::setRegion(bool newPal) {
-    pal = newPal;
-    applyRegion();
-    if (settingsWindow != 0) {
-        settingsWindow->setPal(pal);
-    }
+void MainWindow::setupNES() {
+    NesSystem *nes = new NesSystem();
+    emulator = nes;
+    emulator->setSampleRate(audioSampleRate);
+    image = QImage(emulator->getWidth(), emulator->getHeight(), QImage::Format_RGB888);
+    image.fill(qRgb(0, 0, 0));
+    ui.videoWidget->setImage(image);
 }
 
 void MainWindow::setup() {
     setupAudio();
-    cpu.setBus(&bus);
-    cpu.setDecimalEnabled(false);
-    apu.setSampleRate(audioSampleRate);
-    applyRegion();
-    bus.setPpu(&ppu);
-    bus.setApu(&apu);
-    bus.setOamDma(&dma);
-    bus.setCartridgeBus(cartridge);
-    dma.setApu(&apu);
-    dma.setBus(&bus);
-    dma.setCpu(&cpu);
-    dma.setPpu(&ppu);
-    ppu.setPpuBus(cartridge->getPpuBus());
-    ppu.setMirroring(cartridge->getMirroring());
-    cartridge->setPpu(&ppu);
-    cartridge->setCpu(&cpu);
-    clock.addHardware(&cpu);
-    clock.addHardware(&ppu);
-    clock.addHardware(&apu);
-    clock.addHardware(&dma);
-    clock.addHardware(cartridge);
-    ppu.setNmiCallback([](void *ctx, bool asserted) {
-        static_cast<Cpu6502 *>(ctx)->setNmi(asserted);
-    }, &cpu);
-    apu.setIrqCallback([](void *ctx, bool asserted) {
-        MainWindow *window = static_cast<MainWindow *>(ctx);
-        window->apuIrq = asserted;
-        window->cpu.setIrq(window->apuIrq || window->cartridgeIrq);
-    }, this);
-    cartridge->setIrqCallback([](void *ctx, bool asserted) {
-        MainWindow *window = static_cast<MainWindow *>(ctx);
-        window->cartridgeIrq = asserted;
-        window->cpu.setIrq(window->apuIrq || window->cartridgeIrq);
-    }, this);
-    apu.setExpansionAudioCallback([](void *ctx) {
-        return static_cast<Cartridge *>(ctx)->getExpansionAudioMix();
-    }, cartridge);
-    bus.setControllerButtons(0, 0);
-    bus.setControllerButtons(1, 0);
-    cpu.reset();
+    setupNES();
     elapsed.start();
     fpsTimer.start();
     previousNs = 0;
@@ -361,60 +289,48 @@ void MainWindow::setup() {
 }
 
 void MainWindow::captureFrame() {
-    NesPaletteRegion region = ppu.isPal() ? NES_PALETTE_PAL : NES_PALETTE_NTSC;
-    uint8_t emphasis = (uint8_t)((ppu.getMask() >> 5) & 0x07);
-    for (int y = 0; y < 240; y++) {
-        uchar *line = image.scanLine(y);
-        for (int x = 0; x < 256; x++) {
-            uint8_t colorIndex = (uint8_t)(ppu.getPixelColor(x, y) & 0x3F);
-            uint32_t rgb = nesPaletteColor(region, colorIndex, emphasis);
-            line[x * 3 + 0] = (uchar)((rgb >> 16) & 0xFF);
-            line[x * 3 + 1] = (uchar)((rgb >> 8) & 0xFF);
-            line[x * 3 + 2] = (uchar)(rgb & 0xFF);
-        }
+    if (emulator == 0 || image.isNull()) {
+        return;
     }
+    emulator->renderFrame(image.bits(), image.bytesPerLine());
 }
 
-static uint8_t keyToButton(int key) {
+static int keyToButton(int key) {
     switch (key) {
     case Qt::Key_Z:
-        return CONTROLLER_A;
+        return EMU_BUTTON_A;
     case Qt::Key_X:
-        return CONTROLLER_B;
+        return EMU_BUTTON_B;
     case Qt::Key_Shift:
-        return CONTROLLER_SELECT;
+        return EMU_BUTTON_SELECT;
     case Qt::Key_Return:
     case Qt::Key_Enter:
-        return CONTROLLER_START;
+        return EMU_BUTTON_START;
     case Qt::Key_Up:
-        return CONTROLLER_UP;
+        return EMU_BUTTON_UP;
     case Qt::Key_Down:
-        return CONTROLLER_DOWN;
+        return EMU_BUTTON_DOWN;
     case Qt::Key_Left:
-        return CONTROLLER_LEFT;
+        return EMU_BUTTON_LEFT;
     case Qt::Key_Right:
-        return CONTROLLER_RIGHT;
+        return EMU_BUTTON_RIGHT;
     default:
-        return 0;
+        return -1;
     }
 }
 
 void MainWindow::setKey(int key, bool pressed) {
-    uint8_t bit = keyToButton(key);
-    if (bit == 0) {
+    int button = keyToButton(key);
+    if (button < 0 || emulator == 0) {
         return;
     }
-    if (pressed) {
-        buttons = (uint8_t)(buttons | bit);
-    } else {
-        buttons = (uint8_t)(buttons & (uint8_t)~bit);
-    }
-    bus.setControllerButtons(0, buttons);
+    emulator->setButton((EmulatorButton)button, pressed);
 }
 
 void MainWindow::releaseAllKeys() {
-    buttons = 0;
-    bus.setControllerButtons(0, 0);
+    if (emulator != 0) {
+        emulator->releaseInput();
+    }
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
@@ -439,13 +355,6 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
         close();
         return;
     }
-    if (event->key() == Qt::Key_P) {
-        if (!event->isAutoRepeat()) {
-            setRegion(!pal);
-            fprintf(stderr, "Video region: %s\n", pal ? "PAL" : "NTSC");
-        }
-        return;
-    }
     if (!event->isAutoRepeat()) {
         setKey(event->key(), true);
     }
@@ -462,31 +371,35 @@ void MainWindow::timerEvent(QTimerEvent *event) {
         QWidget::timerEvent(event);
         return;
     }
+    if (emulator == 0) {
+        return;
+    }
     qint64 currentNs = elapsed.nsecsElapsed();
     qint64 nanoseconds = currentNs - previousNs;
     previousNs = currentNs;
     if (nanoseconds <= 0) {
         return;
     }
-    // One NTSC master clock is about 21.477272 MHz and one PAL master clock
-    // is about 26.601712 MHz; each loop iteration below advances one complete
-    // master clock cycle (leading + falling edge).
-    int64_t masterRate = pal ? 26601712LL : 21477272LL;
-    int64_t frameMasterCycles = pal ? 531960LL : 357368LL;
-    qint64 masterCycles = (nanoseconds * masterRate) / 1000000000LL;
-    const qint64 maxCatchUp = frameMasterCycles * 3;
-    if (masterCycles > maxCatchUp) {
-        masterCycles = maxCatchUp;
-    }
     bool frameUpdated = false;
-    for (qint64 i = 0; i < masterCycles; i++) {
-        clock.clock();
-        clock.clock();
-        if (ppu.isFrameReady()) {
-            ppu.clearFrameReady();
-            captureFrame();
-            frameUpdated = true;
+    if (emulator->usesMasterClock()) {
+        int64_t masterRate = emulator->getMasterClockRate();
+        int64_t frameMasterCycles = emulator->getFrameMasterCycles();
+        qint64 masterCycles = (nanoseconds * masterRate) / 1000000000LL;
+        const qint64 maxCatchUp = frameMasterCycles * 3;
+        if (masterCycles > maxCatchUp) {
+            masterCycles = maxCatchUp;
         }
+        for (qint64 i = 0; i < masterCycles; i++) {
+            emulator->clockMasterCycle();
+            if (emulator->isFrameReady()) {
+                emulator->clearFrameReady();
+                captureFrame();
+                frameUpdated = true;
+            }
+        }
+    } else if (emulator->runFrame()) {
+        captureFrame();
+        frameUpdated = true;
     }
     flushAudio();
     if (frameUpdated) {
@@ -504,13 +417,7 @@ void MainWindow::timerEvent(QTimerEvent *event) {
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    Cartridge cartridge;
-    MainWindow window(&cartridge);
-    if (argc >= 2) {
-        if (!window.loadRom(QString::fromLocal8Bit(argv[1]))) {
-            return 2;
-        }
-    }
+    MainWindow window;
     window.show();
     return app.exec();
 }

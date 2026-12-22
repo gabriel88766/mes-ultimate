@@ -5,7 +5,8 @@
 ```sh
 ./build/test_cpu6502
 ./build/test_ppu
-./build/test_task3
+./build/test_cartridge
+./build/test_misc
 ./build/test_apu
 ./build/test_palette
 ```
@@ -109,7 +110,7 @@ latency details.
 
 ## Using the cartridge, controllers and Qt6 window
 
-Load iNES images for mappers 0, 1, 2, 3, 4, 5, 7, 19 and 71 with `Cartridge::loadFile()` (or `loadData()`),
+Load iNES images for mappers 0, 1, 2, 3, 4, 5, 7, 19 and 71 with `CartridgeNes::loadFile()` (or `loadData()`); `CartridgeNes` implements the common `Cartridge` interface in `include/cartridge.hpp`,
 connect the cartridge as both CPU bus (`NesBus::setCartridgeBus()`) and PPU
 bus (`PpuNes::setPpuBus(cart.getPpuBus())`), and copy its mirroring into the
 PPU with `setMirroring(cart.getMirroring())`.
@@ -122,25 +123,28 @@ open-bus value.
 Run a ROM in the Qt6 window:
 
 ```sh
-./build/mes_ultimate [path/to/rom.nes]
+./build/mes_ultimate
 ```
 
-The ROM path is optional; with no argument the window opens and a ROM can be
-loaded from the `Load ROM` menu. The menu bar contains `Load ROM`,
-`Select Console: NES`, `Settings` and `Tools`. `Settings` opens a separate
-window with a sidebar (`Video`, `Audio`, `Input`, `Options`); the Video page
-selects NTSC or PAL. Audio, Input, Options and Tools are placeholders for now.
-The title bar shows a live FPS counter. The UI forms live in `ui/` and are
-processed with Qt's `AUTOUIC`, so they can be edited in Qt Designer.
+Command-line arguments are ignored; load a ROM from the `Load ROM` menu. The
+menu bar contains `Load ROM`, `Select Console: NES`, `Settings` and `Tools`.
+`Settings` opens a separate window with a sidebar (`Video`, `Audio`, `Input`,
+`Options`); the Video page selects NTSC or PAL. Audio, Input, Options and
+Tools are placeholders for now. The title bar shows a live FPS counter. The UI
+forms live in `ui/` and are processed with Qt's `AUTOUIC`, so they can be
+edited in Qt Designer.
 
-Keys: Z=A, X=B, Shift=Select, Enter=Start, arrows=D-pad, P=temporary
-NTSC/PAL region toggle, Escape=close. The P toggle switches the PPU
+The frontend is console-agnostic: `MainWindow` uses the common `Emulator`
+interface (`include/emulator.hpp`), and `NesSystem` (`src/nes/nes_system.cpp`)
+owns all NES components, clock rates, region switching, IRQ combining and
+palette rendering. Keys: Z=A, X=B, Shift=Select, Enter=Start, arrows=D-pad,
+Escape=close. Region is selected in Settings > Video; it switches the PPU
 (262/312 scanlines, odd-frame skip, OAM refresh), APU and all clock dividers
-plus the real-time master clock rate. The frontend disables CPU decimal mode (`setDecimalEnabled(false)`), matching
-the NES 2A03/2A07; the D flag is still readable and writable but ADC/SBC
-always use binary arithmetic. The window plays APU audio when a
-compatible Qt audio output device is available; otherwise it reports a
-message on stderr and continues silently. The current frontend supports
-mappers 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3), 5 (MMC5),
-7 (AxROM), 19 (Namco 129/163) and 71 (Codemasters); unsupported ROMs report an error on
-stderr and exit.
+plus the real-time master clock rate. The frontend disables CPU decimal mode
+(`setDecimalEnabled(false)`), matching the NES 2A03/2A07; the D flag is still
+readable and writable but ADC/SBC always use binary arithmetic. The window
+plays APU audio when a compatible Qt audio output device is available;
+otherwise it reports a message on stderr and continues silently. The current
+frontend supports mappers 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3),
+5 (MMC5), 7 (AxROM), 19 (Namco 129/163) and 71 (Codemasters); unsupported ROMs
+report an error on stderr.

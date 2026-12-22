@@ -1,4 +1,4 @@
-#include "cartridge.hpp"
+#include "cartridge_nes.hpp"
 #include "nes_bus.hpp"
 #include "nes_controller.hpp"
 #include "ppu_nes.hpp"
@@ -55,7 +55,7 @@ static std::vector<uint8_t> makeNesRom(uint8_t prgUnits, uint8_t chrUnits,
 
 static void testNrom128AndMirroring() {
     std::vector<uint8_t> rom = makeNesRom(1, 1, 0x00, 0x00, 0x10, 0x20);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load NROM-128 vertical arrangement");
     check(cart.isLoaded(), "cartridge loaded");
     checkEq(cart.getMapper(), 0, "mapper 0");
@@ -81,7 +81,7 @@ static void testNrom128AndMirroring() {
 
 static void testNrom256MirroringAndChrRam() {
     std::vector<uint8_t> rom = makeNesRom(2, 0, 0x01, 0x00, 0x30, 0);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load NROM-256 CHR RAM");
     check(cart.getMirroring() == PPU_MIRROR_HORIZONTAL, "flags6 bit0 1 horizontal arrangement");
     check(cart.hasChrRam(), "CHR RAM when chrUnits 0");
@@ -100,25 +100,6 @@ static void testNrom256MirroringAndChrRam() {
     cart.writeChr(0x1234, 0xE1);
     checkEq(cart.readChr(0x1234), 0xE1, "CHR RAM write/read");
     checkEq(cart.readChr(0x3234), 0xE1, "CHR RAM mirrored to 8K");
-
-    PpuNes ppu;
-    ppu.setPpuBus(cart.getPpuBus());
-    ppu.setMirroring(cart.getMirroring());
-    while (ppu.isWarmup()) {
-        ppu.tick();
-    }
-    ppu.writeRegister(0x2001, 0);
-    ppu.readRegister(0x2002);
-    ppu.writeRegister(0x2006, 0x00);
-    ppu.writeRegister(0x2006, 0x00);
-    ppu.tick();
-    ppu.writeRegister(0x2007, 0x6C);
-    ppu.readRegister(0x2002);
-    ppu.writeRegister(0x2006, 0x00);
-    ppu.writeRegister(0x2006, 0x00);
-    ppu.tick();
-    ppu.readRegister(0x2007);
-    checkEq(ppu.readRegister(0x2007), 0x6C, "PPU writes/reads cartridge CHR RAM");
 }
 
 static std::vector<uint8_t> makeMappedRom(uint8_t prgUnits, uint8_t chrUnits,
@@ -143,7 +124,7 @@ static std::vector<uint8_t> makeMappedRom(uint8_t prgUnits, uint8_t chrUnits,
 
 static void testMapper2Uxrom() {
     std::vector<uint8_t> rom = makeMappedRom(4, 0, 2, 0x10, 0);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load mapper 2 UxROM");
     checkEq(cart.getMapper(), 2, "mapper 2 number");
     checkEq(cart.read(0x8000), 0x10, "UxROM initial switchable bank 0");
@@ -166,7 +147,7 @@ static void testMapper2Uxrom() {
 
 static void testMapper3Cnrom() {
     std::vector<uint8_t> rom = makeMappedRom(2, 4, 3, 0x20, 0x40);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load mapper 3 CNROM");
     checkEq(cart.getMapper(), 3, "mapper 3 number");
     check(cart.hasChrRam() == false, "CNROM uses CHR ROM");
@@ -186,7 +167,7 @@ static void testMapper3Cnrom() {
 
 static void testMapper7Axrom() {
     std::vector<uint8_t> rom = makeMappedRom(8, 0, 7, 0x30, 0);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load mapper 7 AxROM");
     checkEq(cart.getMapper(), 7, "mapper 7 number");
     check(cart.getMirroring() == PPU_MIRROR_SINGLE_LOWER,
@@ -210,7 +191,7 @@ static void testMapper7Axrom() {
     checkEq(cart.read(0x8000), 0x70, "AxROM masked bank 10&3 selects 2");
 }
 
-static void mmc1Write(Cartridge &cart, uint16_t address, uint8_t value) {
+static void mmc1Write(CartridgeNes &cart, uint16_t address, uint8_t value) {
     for (int bit = 0; bit < 5; bit++) {
         cart.write(address, (uint8_t)(((value >> bit) & 1)));
     }
@@ -223,7 +204,7 @@ struct IrqCapture {
 static void testMapper71Codemasters() {
     // 128 KiB PRG (8 16 KiB banks), CHR RAM, vertical arrangement from header.
     std::vector<uint8_t> rom = makeMappedRom(8, 0, 71, 0x10, 0);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load mapper 71 Codemasters");
     checkEq(cart.getMapper(), 71, "mapper 71 number");
     check(cart.hasChrRam(), "mapper 71 uses CHR RAM");
@@ -256,7 +237,7 @@ static void testMapper71Codemasters() {
 static void testMapper4Mmc3() {
     // 128 KiB PRG (16 8 KiB banks), 32 KiB CHR (32 1 KiB banks).
     std::vector<uint8_t> rom = makeMappedRom(8, 4, 4, 0x10, 0x40);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load mapper 4 MMC3");
     checkEq(cart.getMapper(), 4, "mapper 4 number");
     check(cart.hasChrRam() == false, "MMC3 uses CHR ROM");
@@ -527,7 +508,7 @@ static void testMapper4Mmc3() {
 static void testMapper5Mmc5() {
     // 512 KiB PRG (64 8 KiB banks), 512 KiB CHR (512 1 KiB banks).
     std::vector<uint8_t> rom = makeMappedRom(32, 64, 5, 0x10, 0x20);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load mapper 5 MMC5");
     checkEq(cart.getMapper(), 5, "mapper 5 number");
     check(cart.hasChrRam() == false, "MMC5 uses CHR ROM");
@@ -777,7 +758,7 @@ static void testMapper5Mmc5() {
 static void testMapper19Namco163() {
     // 128 KiB PRG (16 8 KiB banks), 128 KiB CHR (128 1 KiB banks).
     std::vector<uint8_t> rom = makeMappedRom(8, 16, 19, 0x10, 0x40);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load mapper 19 Namco 163");
     checkEq(cart.getMapper(), 19, "mapper 19 number");
     check(cart.hasChrRam() == false, "Namco 163 uses CHR ROM");
@@ -951,7 +932,7 @@ static void testMapper19Namco163() {
     cart.write(0x5800, 0x00);
 
     // Expansion audio: one channel, sample advances one position per update.
-    Cartridge audioCart;
+    CartridgeNes audioCart;
     check(audioCart.loadData(&rom[0], rom.size()), "load mapper 19 audio test ROM");
     audioCart.write(0xE000, 0x00); // sound running, PRG bank 0
     audioCart.write(0xF800, 0xF8); // auto-increment at $78
@@ -987,7 +968,7 @@ static void testMapper19Namco163() {
 
     // CHR-RAM variant: NT and CHR share the 8 KiB RAM backing.
     std::vector<uint8_t> ramRom = makeMappedRom(2, 0, 19, 0x10, 0);
-    Cartridge ramCart;
+    CartridgeNes ramCart;
     check(ramCart.loadData(&ramRom[0], ramRom.size()), "load mapper 19 with CHR RAM");
     check(ramCart.hasChrRam(), "N163 CHR RAM configuration");
     ramCart.write(0x8000, 0x03);
@@ -1006,7 +987,7 @@ static void testMapper19Namco163() {
 static void testMapper1Mmc1() {
     // 8 PRG banks of 16 KiB (128 KiB) and 4 CHR banks of 8 KiB (32 KiB).
     std::vector<uint8_t> rom = makeMappedRom(8, 4, 1, 0x10, 0x40);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load mapper 1 MMC1");
     checkEq(cart.getMapper(), 1, "mapper 1 number");
     check(cart.hasChrRam() == false, "MMC1 uses CHR ROM");
@@ -1094,7 +1075,7 @@ static void testMapper1Mmc1() {
 
 static void testTrainerAndErrors() {
     std::vector<uint8_t> rom = makeNesRom(1, 1, 0x04, 0x00, 0x40, 0x50);
-    Cartridge cart;
+    CartridgeNes cart;
     check(cart.loadData(&rom[0], rom.size()), "load ROM with trainer");
     checkEq(cart.read(0x7000), 0xA0, "trainer byte 0 at $7000");
     checkEq(cart.read(0x71FF), 0xAF, "trainer byte 511 at $71FF");
@@ -1102,77 +1083,23 @@ static void testTrainerAndErrors() {
 
     std::vector<uint8_t> bad = rom;
     bad[3] = 0x00;
-    Cartridge badCart;
+    CartridgeNes badCart;
     check(!badCart.loadData(&bad[0], bad.size()), "reject bad magic");
     check(!badCart.isLoaded(), "bad magic not loaded");
 
     std::vector<uint8_t> hmapper = makeNesRom(1, 1, 0x90, 0x00, 0x10, 0x20);
-    Cartridge mapperCart;
+    CartridgeNes mapperCart;
     check(!mapperCart.loadData(&hmapper[0], hmapper.size()), "reject unsupported mapper 9 low nibble");
     check(strstr(mapperCart.getError(), "mapper") != 0, "mapper error reported");
 
     std::vector<uint8_t> highMapper = makeNesRom(1, 1, 0x00, 0x80, 0x10, 0x20);
-    Cartridge highCart;
+    CartridgeNes highCart;
     check(!highCart.loadData(&highMapper[0], highMapper.size()), "reject unsupported mapper 8 from upper nibble");
 
     std::vector<uint8_t> truncated = makeNesRom(1, 1, 0x00, 0x00, 0x10, 0x20);
     truncated.pop_back();
-    Cartridge truncCart;
+    CartridgeNes truncCart;
     check(!truncCart.loadData(&truncated[0], truncated.size()), "reject truncated ROM");
-}
-
-static void testControllerReads() {
-    NesBus bus;
-    bus.write(0x0000, 0x40);
-    checkEq(bus.read(0x4016) & 0x1F, 0, "controller 1 idle low");
-    checkEq(bus.read(0x4016) & 0xE0, 0x40, "controller open bus upper bits $40");
-
-    // Press A, B, Start, Left, Right on controller 1; Up on controller 2.
-    uint8_t p1 = CONTROLLER_A | CONTROLLER_B | CONTROLLER_START |
-                 CONTROLLER_LEFT | CONTROLLER_RIGHT;
-    uint8_t p2 = CONTROLLER_UP;
-    bus.setControllerButtons(0, p1);
-    bus.setControllerButtons(1, p2);
-    checkEq(bus.getControllerButtons(0), p1, "controller 1 buttons stored");
-    checkEq(bus.getControllerButtons(1), p2, "controller 2 buttons stored");
-    checkEq(bus.getControllerButtons(2), 0, "invalid controller port safe");
-
-    bus.write(0x4016, 0x01);
-    // While strobe is high, every read returns A.
-    checkEq(bus.read(0x4016) & 1, 1, "strobe high returns A pressed");
-    checkEq(bus.read(0x4016) & 1, 1, "strobe high repeats A");
-    checkEq(bus.read(0x4017) & 1, 0, "controller 2 strobe high returns A released");
-    bus.write(0x4016, 0x00);
-    bus.write(0x0000, 0x40);
-    uint8_t expected1 = p1;
-    for (int i = 0; i < 8; i++) {
-        uint8_t value = bus.read(0x4016);
-        checkEq(value & 1, (expected1 >> i) & 1, "controller 1 bit order");
-        checkEq(value & 0xE0, 0x40, "controller 1 upper open bus bits");
-    }
-    for (int i = 0; i < 4; i++) {
-        checkEq(bus.read(0x4016) & 1, 1, "controller 1 reads 1 after 8 bits");
-    }
-    for (int i = 0; i < 8; i++) {
-        checkEq(bus.read(0x4017) & 1, (p2 >> i) & 1, "controller 2 bit order");
-    }
-    checkEq(bus.read(0x4017) & 1, 1, "controller 2 reads 1 after 8 bits");
-
-    // Changing buttons while strobe is low does not alter the latched report.
-    bus.setControllerButtons(0, 0);
-    bus.write(0x4016, 0x00);
-    for (int i = 0; i < 8; i++) {
-        checkEq(bus.read(0x4016) & 1, 1, "strobe low keeps prior latched bits");
-    }
-    bus.write(0x4016, 0x01);
-    bus.write(0x4016, 0x00);
-    for (int i = 0; i < 8; i++) {
-        checkEq(bus.read(0x4016) & 1, 0, "new strobe latches released buttons");
-    }
-    checkEq(bus.read(0x4016) & 1, 1, "after 8 released bits reads 1");
-
-    CartridgePpuPort openPpuPort;
-    checkEq(openPpuPort.read(0x1234), 0x34, "unmapped PPU CHR returns address low byte");
 }
 
 int main() {
@@ -1187,7 +1114,6 @@ int main() {
     testMapper7Axrom();
     testMapper71Codemasters();
     testTrainerAndErrors();
-    testControllerReads();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

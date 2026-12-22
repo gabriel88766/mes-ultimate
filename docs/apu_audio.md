@@ -2,7 +2,7 @@
 
 The APU is implemented in `include/nes/apu_nes.hpp` and `src/nes/apu_nes.cpp` as a
 `Hardware` component. The frontend audio pipeline and DMC DMA scheduler live
-in `src/main.cpp` and `src/nes/oam_dma.cpp`.
+in `src/main.cpp`, `src/nes/nes_system.cpp` and `src/nes/oam_dma.cpp`.
 
 ## Clocking: CPU-rate APU with GET/PUT phases
 
@@ -163,8 +163,10 @@ with a message on stderr.
 The frontend timer uses cumulative `QElapsedTimer::nsecsElapsed()` timestamps
 and subtracts the previous timestamp on each tick instead of calling
 `restart()`, so work between the time measurement and timer reset cannot
-accumulate as drift. Elapsed nanoseconds are converted to master clock cycles
-each tick (clamped to three video frames of catch-up work).
+accumulate as drift. When the emulator reports `usesMasterClock()`, elapsed
+nanoseconds are converted to master clock cycles using the emulator's
+reported master clock rate and frame cycle count each tick (clamped to three
+video frames of catch-up work); otherwise the frontend calls `runFrame()`.
 
 Because the emulator is paced by real time and samples are resampled with a
 fractional accumulator, a small mismatch between the audio device clock and

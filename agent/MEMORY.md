@@ -14,7 +14,8 @@ root `INSTALL.md`/`USAGE.md` are human-owned.
 
 ## Current notes / open items
 
-- Cartridge (`src/nes/cartridge.cpp`) may be refactored; more mappers are planned.
+- Cartridge (`src/nes/cartridge_nes.cpp`, `CartridgeNes`) implements the common
+  `Cartridge` interface; more mappers are planned.
 - New emulators, menus and extras are planned. Main window menubar and
   Settings window now exist in Designer-compatible `ui/mainwindow.ui` and
   `ui/settingswindow.ui`; Audio/Input/Options/Tools remain TODO.
@@ -23,4 +24,10 @@ root `INSTALL.md`/`USAGE.md` are human-owned.
 - NES palettes are hardcoded in `src/nes/nes_palette.cpp` (pally MIT-0 data:
   2C02G U NTSC, 2C07 PAL, 8 emphasis sets each); see `docs/palette.md`.
 - NES-specific core sources/headers live in `src/nes/` and `include/nes/`;
-  `hardware`, `masterclock` and `bus` remain common at `src/`/`include/`.
+  `hardware`, `masterclock`, `bus`, `cartridge` and `emulator` remain common
+  at `src/`/`include/`.
+- Frontend `MainWindow` uses common `Emulator` interface; `NesSystem` owns all
+  NES components, wiring, region switching, IRQ combining and clock rates.
+  Command-line arguments are ignored; region is set from Settings > Video.
+- Tests split: `test_cartridge` covers cartridge/mappers, `test_misc` covers
+  controller/bus/PPU-CHR integration.

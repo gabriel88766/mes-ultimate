@@ -5,18 +5,19 @@
 #include <string>
 #include <vector>
 #include "bus.hpp"
+#include "cartridge.hpp"
 #include "ppu_bus.hpp"
 #include "ppu_nes.hpp"
 #include "hardware.hpp"
 
-class Cartridge;
+class CartridgeNes;
 
 class Cpu6502;
 
 class CartridgePpuPort : public PpuBus {
 public:
     CartridgePpuPort();
-    void setCartridge(Cartridge *newCartridge);
+    void setCartridge(CartridgeNes *newCartridge);
     uint8_t read(uint16_t address);
     uint8_t readWithOpenBus(uint16_t address, uint8_t openBus);
     void write(uint16_t address, uint8_t value);
@@ -25,12 +26,12 @@ public:
     bool readNametable(uint16_t address, uint8_t *value);
     bool writeNametable(uint16_t address, uint8_t value);
 private:
-    Cartridge *cartridge;
+    CartridgeNes *cartridge;
 };
 
-class Cartridge : public Bus, public Hardware {
+class CartridgeNes : public Cartridge, public Bus, public Hardware {
 public:
-    Cartridge();
+    CartridgeNes();
     bool loadFile(const char *path);
     bool loadData(const uint8_t *data, size_t size);
     bool isLoaded() const;

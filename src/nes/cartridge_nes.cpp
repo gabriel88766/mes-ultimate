@@ -1,4 +1,4 @@
-#include "cartridge.hpp"
+#include "cartridge_nes.hpp"
 #include "apu_nes.hpp"
 #include "cpu6502.hpp"
 
@@ -23,7 +23,7 @@ CartridgePpuPort::CartridgePpuPort() {
     cartridge = 0;
 }
 
-void CartridgePpuPort::setCartridge(Cartridge *newCartridge) {
+void CartridgePpuPort::setCartridge(CartridgeNes *newCartridge) {
     cartridge = newCartridge;
 }
 
@@ -66,7 +66,7 @@ bool CartridgePpuPort::writeNametable(uint16_t address, uint8_t value) {
     return false;
 }
 
-Cartridge::Cartridge() {
+CartridgeNes::CartridgeNes() {
     ppuPort.setCartridge(this);
     loaded = false;
     chrRamEnabled = false;
@@ -106,7 +106,7 @@ Cartridge::Cartridge() {
     clearBanks();
 }
 
-void Cartridge::clearBanks() {
+void CartridgeNes::clearBanks() {
     for (int i = 0; i < PRG_WINDOW_COUNT; i++) {
         prgWindows[i].readPtr = 0;
         prgWindows[i].writePtr = 0;
@@ -117,7 +117,7 @@ void Cartridge::clearBanks() {
     }
 }
 
-void Cartridge::clearState() {
+void CartridgeNes::clearState() {
     prgRom.clear();
     chrRom.clear();
     prgRam.clear();
@@ -157,7 +157,7 @@ void Cartridge::clearState() {
     resetMapper19State();
 }
 
-bool Cartridge::loadFile(const char *path) {
+bool CartridgeNes::loadFile(const char *path) {
     clearState();
     FILE *file = fopen(path, "rb");
     if (file == 0) {
@@ -189,7 +189,7 @@ bool Cartridge::loadFile(const char *path) {
     return loadData(data.empty() ? 0 : &data[0], data.size());
 }
 
-bool Cartridge::loadData(const uint8_t *data, size_t size) {
+bool CartridgeNes::loadData(const uint8_t *data, size_t size) {
     clearState();
     if (data == 0) {
         error = "Empty ROM data";
@@ -267,75 +267,75 @@ bool Cartridge::loadData(const uint8_t *data, size_t size) {
     return true;
 }
 
-bool Cartridge::isLoaded() const {
+bool CartridgeNes::isLoaded() const {
     return loaded;
 }
 
-const char *Cartridge::getError() const {
+const char *CartridgeNes::getError() const {
     return error.c_str();
 }
 
-int Cartridge::getMapper() const {
+int CartridgeNes::getMapper() const {
     return mapper;
 }
 
-PpuMirroring Cartridge::getMirroring() const {
+PpuMirroring CartridgeNes::getMirroring() const {
     return mirroring;
 }
 
-bool Cartridge::hasChrRam() const {
+bool CartridgeNes::hasChrRam() const {
     return chrRamEnabled;
 }
 
-bool Cartridge::hasPrgRam() const {
+bool CartridgeNes::hasPrgRam() const {
     return prgRamPresent;
 }
 
-PpuBus *Cartridge::getPpuBus() {
+PpuBus *CartridgeNes::getPpuBus() {
     return &ppuPort;
 }
 
-void Cartridge::setPpu(PpuNes *newPpu) {
+void CartridgeNes::setPpu(PpuNes *newPpu) {
     ppu = newPpu;
     updateMirroring();
 }
 
-void Cartridge::setCpu(Cpu6502 *newCpu) {
+void CartridgeNes::setCpu(Cpu6502 *newCpu) {
     cpu = newCpu;
 }
 
-void Cartridge::setIrqCallback(void (*callback)(void *, bool), void *context) {
+void CartridgeNes::setIrqCallback(void (*callback)(void *, bool), void *context) {
     irqCallback = callback;
     irqContext = context;
 }
 
-void Cartridge::updateMirroring() {
+void CartridgeNes::updateMirroring() {
     if (ppu != 0) {
         ppu->setMirroring(mirroring);
     }
 }
 
-void Cartridge::setPrgWindow(int window, const uint8_t *readPtr, uint8_t *writePtr) {
+void CartridgeNes::setPrgWindow(int window, const uint8_t *readPtr, uint8_t *writePtr) {
     if (window >= 0 && window < PRG_WINDOW_COUNT) {
         prgWindows[window].readPtr = readPtr;
         prgWindows[window].writePtr = writePtr;
     }
 }
 
-void Cartridge::setChrWindow(int window, const uint8_t *readPtr, uint8_t *writePtr) {
+void CartridgeNes::setChrWindow(int window, const uint8_t *readPtr, uint8_t *writePtr) {
     if (window >= 0 && window < CHR_WINDOW_COUNT) {
         chrWindows[window].readPtr = readPtr;
         chrWindows[window].writePtr = writePtr;
     }
 }
 
-void Cartridge::mapPrgRam() {
+void CartridgeNes::mapPrgRam() {
     if (prgRam.size() >= PRG_WINDOW_SIZE) {
         setPrgWindow(0, &prgRam[0], &prgRam[0]);
     }
 }
 
-void Cartridge::mapNromBanks() {
+void CartridgeNes::mapNromBanks() {
     clearBanks();
     mapPrgRam();
 
@@ -359,7 +359,7 @@ void Cartridge::mapNromBanks() {
     }
 }
 
-void Cartridge::mapChrWindowsForBank(int bank8) {
+void CartridgeNes::mapChrWindowsForBank(int bank8) {
     for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
         setChrWindow(i, 0, 0);
     }
@@ -385,7 +385,7 @@ void Cartridge::mapChrWindowsForBank(int bank8) {
     }
 }
 
-void Cartridge::mapUxromBanks() {
+void CartridgeNes::mapUxromBanks() {
     clearBanks();
     mapPrgRam();
     int prg16Count = (int)(prgRom.size() / 16384);
@@ -401,7 +401,7 @@ void Cartridge::mapUxromBanks() {
     mapChrWindowsForBank(0);
 }
 
-void Cartridge::mapMapper71Banks() {
+void CartridgeNes::mapMapper71Banks() {
     clearBanks();
     int prg16Count = (int)(prgRom.size() / 16384);
     if (prg16Count <= 0) {
@@ -416,12 +416,12 @@ void Cartridge::mapMapper71Banks() {
     mapChrWindowsForBank(0);
 }
 
-void Cartridge::mapCnromBanks() {
+void CartridgeNes::mapCnromBanks() {
     mapNromBanks();
     mapChrWindowsForBank(chrBank8);
 }
 
-void Cartridge::mapAxromBanks() {
+void CartridgeNes::mapAxromBanks() {
     int prg32Count = (int)(prgRom.size() / 32768);
     if (prg32Count <= 0) {
         return;
@@ -455,12 +455,12 @@ void Cartridge::mapAxromBanks() {
     updateMirroring();
 }
 
-void Cartridge::resetMmc1Shift() {
+void CartridgeNes::resetMmc1Shift() {
     mmc1Shift = 0;
     mmc1ShiftCount = 0;
 }
 
-void Cartridge::mapMmc1Chr() {
+void CartridgeNes::mapMmc1Chr() {
     for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
         setChrWindow(i, 0, 0);
     }
@@ -518,7 +518,7 @@ void Cartridge::mapMmc1Chr() {
     }
 }
 
-void Cartridge::applyMmc1Control() {
+void CartridgeNes::applyMmc1Control() {
     int mode = mmc1Control & 3;
     PpuMirroring newMirroring = PPU_MIRROR_SINGLE_LOWER;
     if (mode == 0) {
@@ -534,7 +534,7 @@ void Cartridge::applyMmc1Control() {
     updateMirroring();
 }
 
-void Cartridge::mapMmc1Banks() {
+void CartridgeNes::mapMmc1Banks() {
     int prg16Count = (int)(prgRom.size() / 16384);
     if (prg16Count <= 0) {
         return;
@@ -571,7 +571,7 @@ void Cartridge::mapMmc1Banks() {
     applyMmc1Control();
 }
 
-void Cartridge::mapMmc3PrgRam() {
+void CartridgeNes::mapMmc3PrgRam() {
     if (prgRam.size() >= PRG_WINDOW_SIZE) {
         if (mmc3PrgRamEnabled) {
             setPrgWindow(0, &prgRam[0],
@@ -582,7 +582,7 @@ void Cartridge::mapMmc3PrgRam() {
     }
 }
 
-void Cartridge::mapMmc3Chr() {
+void CartridgeNes::mapMmc3Chr() {
     for (int i = 0; i < CHR_WINDOW_COUNT; i++) {
         setChrWindow(i, 0, 0);
     }
@@ -635,7 +635,7 @@ void Cartridge::mapMmc3Chr() {
     }
 }
 
-void Cartridge::mapMmc3Prg() {
+void CartridgeNes::mapMmc3Prg() {
     int bankCount = (int)(prgRom.size() / PRG_WINDOW_SIZE);
     if (bankCount <= 0) {
         return;
@@ -656,13 +656,13 @@ void Cartridge::mapMmc3Prg() {
     setPrgWindow(4, &prgRom[(size_t)last * PRG_WINDOW_SIZE], 0);
 }
 
-void Cartridge::mapMmc3Banks() {
+void CartridgeNes::mapMmc3Banks() {
     mapMmc3PrgRam();
     mapMmc3Prg();
     mapMmc3Chr();
 }
 
-uint64_t Cartridge::currentPpuDot() const {
+uint64_t CartridgeNes::currentPpuDot() const {
     if (ppu == 0) {
         return 0;
     }
@@ -672,7 +672,7 @@ uint64_t Cartridge::currentPpuDot() const {
     return ppu->getFrameCount() * frameDots + position;
 }
 
-void Cartridge::updateIrqLine() {
+void CartridgeNes::updateIrqLine() {
     bool line = false;
     if (mapper == 4) {
         line = mmc3IrqPending && mmc3IrqEnabled;
@@ -690,7 +690,7 @@ void Cartridge::updateIrqLine() {
     }
 }
 
-void Cartridge::clockMmc3Irq() {
+void CartridgeNes::clockMmc3Irq() {
     if (mmc3IrqCounter == 0 || mmc3IrqReload) {
         mmc3IrqCounter = mmc3IrqLatch;
         mmc3IrqReload = false;
@@ -716,7 +716,7 @@ static const int MMC5_LENGTH_TABLE[32] = {
     12, 16, 24, 18, 48, 20, 96, 22, 192, 24, 72, 26, 16, 28, 32, 30
 };
 
-void Cartridge::resetMmc5State() {
+void CartridgeNes::resetMmc5State() {
     ppuAccessType = PPU_ACCESS_OTHER;
     mmc5PrgMode = 3;
     mmc5ChrMode = 0;
@@ -770,7 +770,7 @@ void Cartridge::resetMmc5State() {
     }
 }
 
-void Cartridge::mapMmc5PrgRam() {
+void CartridgeNes::mapMmc5PrgRam() {
     if (prgRam.size() < PRG_WINDOW_SIZE) {
         setPrgWindow(0, 0, 0);
         return;
@@ -782,7 +782,7 @@ void Cartridge::mapMmc5PrgRam() {
                  writable ? &prgRam[(size_t)bank * PRG_WINDOW_SIZE] : 0);
 }
 
-void Cartridge::mapMmc5Prg() {
+void CartridgeNes::mapMmc5Prg() {
     int ramBanks = (int)(prgRam.size() / PRG_WINDOW_SIZE);
     int romBanks = (int)(prgRom.size() / PRG_WINDOW_SIZE);
     if (romBanks <= 0) {
@@ -861,7 +861,7 @@ void Cartridge::mapMmc5Prg() {
     }
 }
 
-void Cartridge::mapMmc5ChrForAccess() {
+void CartridgeNes::mapMmc5ChrForAccess() {
     if (mapper != 5) {
         return;
     }
@@ -979,20 +979,20 @@ void Cartridge::mapMmc5ChrForAccess() {
     }
 }
 
-void Cartridge::mapMmc5Banks() {
+void CartridgeNes::mapMmc5Banks() {
     mapMmc5PrgRam();
     mapMmc5Prg();
     mapMmc5ChrForAccess();
 }
 
-void Cartridge::setAccessType(PpuAccessType type) {
+void CartridgeNes::setAccessType(PpuAccessType type) {
     ppuAccessType = type;
     if (mapper == 5) {
         mapMmc5ChrForAccess();
     }
 }
 
-void Cartridge::writeMmc5Pulse(int channel, int reg, uint8_t value) {
+void CartridgeNes::writeMmc5Pulse(int channel, int reg, uint8_t value) {
     if (channel < 0 || channel > 1) {
         return;
     }
@@ -1016,7 +1016,7 @@ void Cartridge::writeMmc5Pulse(int channel, int reg, uint8_t value) {
     }
 }
 
-void Cartridge::clockMmc5Audio() {
+void CartridgeNes::clockMmc5Audio() {
     mmc5AudioCounter++;
     for (int i = 0; i < 2; i++) {
         Mmc5Pulse &pulse = mmc5Pulses[i];
@@ -1049,7 +1049,7 @@ void Cartridge::clockMmc5Audio() {
     }
 }
 
-float Cartridge::getExpansionAudioMix() const {
+float CartridgeNes::getExpansionAudioMix() const {
     if (mapper == 19) {
         if (!mapper19SoundRunning) {
             return 0.0f;
@@ -1089,7 +1089,7 @@ float Cartridge::getExpansionAudioMix() const {
     return output;
 }
 
-uint8_t Cartridge::readMmc5Register(uint16_t address, uint8_t openBus) {
+uint8_t CartridgeNes::readMmc5Register(uint16_t address, uint8_t openBus) {
     if (address == 0x5010) {
         // Bit 0 reads 0 for the letterless MMC5; bit 7 reports a pending PCM IRQ.
         uint8_t value = (uint8_t)((mmc5PcmIrqTrip && mmc5PcmIrqEnable) ? 0x80 : 0);
@@ -1129,7 +1129,7 @@ uint8_t Cartridge::readMmc5Register(uint16_t address, uint8_t openBus) {
     return openBus;
 }
 
-void Cartridge::writeMmc5Register(uint16_t address, uint8_t value) {
+void CartridgeNes::writeMmc5Register(uint16_t address, uint8_t value) {
     if (address >= 0x5000 && address <= 0x5007) {
         writeMmc5Pulse((address >= 0x5004) ? 1 : 0, (int)(address & 3), value);
         return;
@@ -1269,7 +1269,7 @@ void Cartridge::writeMmc5Register(uint16_t address, uint8_t value) {
     }
 }
 
-bool Cartridge::readMmc5Nametable(uint16_t address, uint8_t *value) {
+bool CartridgeNes::readMmc5Nametable(uint16_t address, uint8_t *value) {
     if (value == 0) {
         return false;
     }
@@ -1346,7 +1346,7 @@ bool Cartridge::readMmc5Nametable(uint16_t address, uint8_t *value) {
     return true;
 }
 
-bool Cartridge::writeMmc5Nametable(uint16_t address, uint8_t value) {
+bool CartridgeNes::writeMmc5Nametable(uint16_t address, uint8_t value) {
     uint16_t offset = (uint16_t)(address & 0x0FFF);
     int quadrant = (offset >> 10) & 3;
     int source = (mmc5NametableMap >> (quadrant * 2)) & 3;
@@ -1362,7 +1362,7 @@ bool Cartridge::writeMmc5Nametable(uint16_t address, uint8_t value) {
     return true;
 }
 
-bool Cartridge::readNametable(uint16_t address, uint8_t *value) {
+bool CartridgeNes::readNametable(uint16_t address, uint8_t *value) {
     if (mapper == 5) {
         return readMmc5Nametable(address, value);
     }
@@ -1372,7 +1372,7 @@ bool Cartridge::readNametable(uint16_t address, uint8_t *value) {
     return false;
 }
 
-bool Cartridge::writeNametable(uint16_t address, uint8_t value) {
+bool CartridgeNes::writeNametable(uint16_t address, uint8_t value) {
     if (mapper == 5) {
         return writeMmc5Nametable(address, value);
     }
@@ -1382,7 +1382,7 @@ bool Cartridge::writeNametable(uint16_t address, uint8_t value) {
     return false;
 }
 
-void Cartridge::updateMmc5Scanline() {
+void CartridgeNes::updateMmc5Scanline() {
     if (ppu == 0) {
         return;
     }
@@ -1425,7 +1425,7 @@ void Cartridge::updateMmc5Scanline() {
     mmc5LastScanline = line;
 }
 
-void Cartridge::observePpuAddress(uint16_t address) {
+void CartridgeNes::observePpuAddress(uint16_t address) {
     if (mapper == 5) {
         updateMmc5Scanline();
         return;
@@ -1454,10 +1454,10 @@ void Cartridge::observePpuAddress(uint16_t address) {
     }
 }
 
-void Cartridge::leadingEdge() {
+void CartridgeNes::leadingEdge() {
 }
 
-void Cartridge::fallingEdge() {
+void CartridgeNes::fallingEdge() {
     if (mapper == 5) {
         clockMmc5Audio();
     } else if (mapper == 19) {
@@ -1465,7 +1465,7 @@ void Cartridge::fallingEdge() {
     }
 }
 
-void Cartridge::resetMapper19State() {
+void CartridgeNes::resetMapper19State() {
     memset(mapper19PrgBanks, 0, sizeof(mapper19PrgBanks));
     memset(mapper19ChrRegs, 0, sizeof(mapper19ChrRegs));
     mapper19ChrMode = 0;
@@ -1484,16 +1484,16 @@ void Cartridge::resetMapper19State() {
     }
 }
 
-void Cartridge::mapMapper19PrgRam() {
+void CartridgeNes::mapMapper19PrgRam() {
     if (prgRam.size() >= PRG_WINDOW_SIZE) {
-        // Writes are filtered per 2 KiB region in Cartridge::write().
+        // Writes are filtered per 2 KiB region in CartridgeNes::write().
         setPrgWindow(0, &prgRam[0], 0);
     } else {
         setPrgWindow(0, 0, 0);
     }
 }
 
-void Cartridge::mapMapper19Prg() {
+void CartridgeNes::mapMapper19Prg() {
     int romBanks = (int)(prgRom.size() / PRG_WINDOW_SIZE);
     if (romBanks <= 0) {
         return;
@@ -1507,7 +1507,7 @@ void Cartridge::mapMapper19Prg() {
     mapMapper19PrgRam();
 }
 
-void Cartridge::mapMapper19Chr() {
+void CartridgeNes::mapMapper19Chr() {
     if (mapper != 19) {
         return;
     }
@@ -1552,12 +1552,12 @@ void Cartridge::mapMapper19Chr() {
     }
 }
 
-void Cartridge::mapMapper19Banks() {
+void CartridgeNes::mapMapper19Banks() {
     mapMapper19Prg();
     mapMapper19Chr();
 }
 
-bool Cartridge::mapper19PrgRamWritable(uint16_t address) const {
+bool CartridgeNes::mapper19PrgRamWritable(uint16_t address) const {
     if ((mapper19WriteProtect & 0xF0) != 0x40) {
         return false;
     }
@@ -1565,7 +1565,7 @@ bool Cartridge::mapper19PrgRamWritable(uint16_t address) const {
     return (mapper19WriteProtect & (1 << region)) == 0;
 }
 
-uint8_t Cartridge::readMapper19DataPort() {
+uint8_t CartridgeNes::readMapper19DataPort() {
     uint8_t value = mapper19SoundRam[mapper19SoundAddress & 0x7F];
     if (mapper19SoundAutoInc && mapper19SoundAddress < 0x7F) {
         mapper19SoundAddress++;
@@ -1573,14 +1573,14 @@ uint8_t Cartridge::readMapper19DataPort() {
     return value;
 }
 
-void Cartridge::writeMapper19DataPort(uint8_t value) {
+void CartridgeNes::writeMapper19DataPort(uint8_t value) {
     mapper19SoundRam[mapper19SoundAddress & 0x7F] = value;
     if (mapper19SoundAutoInc && mapper19SoundAddress < 0x7F) {
         mapper19SoundAddress++;
     }
 }
 
-uint8_t Cartridge::readMapper19Register(uint16_t address, uint8_t openBus) {
+uint8_t CartridgeNes::readMapper19Register(uint16_t address, uint8_t openBus) {
     uint16_t reg = (uint16_t)(address & 0xF800);
     if (reg == 0x4800) {
         return readMapper19DataPort();
@@ -1595,7 +1595,7 @@ uint8_t Cartridge::readMapper19Register(uint16_t address, uint8_t openBus) {
     return openBus;
 }
 
-void Cartridge::writeMapper19Register(uint16_t address, uint8_t value) {
+void CartridgeNes::writeMapper19Register(uint16_t address, uint8_t value) {
     uint16_t reg = (uint16_t)(address & 0xF800);
     if (reg == 0x4800) {
         writeMapper19DataPort(value);
@@ -1649,7 +1649,7 @@ void Cartridge::writeMapper19Register(uint16_t address, uint8_t value) {
     }
 }
 
-void Cartridge::updateMapper19Channel() {
+void CartridgeNes::updateMapper19Channel() {
     int channels = (((mapper19SoundRam[0x7F] >> 4) & 0x07) + 1);
     if (mapper19SoundChannelIndex >= channels) {
         mapper19SoundChannelIndex = 0;
@@ -1681,7 +1681,7 @@ void Cartridge::updateMapper19Channel() {
     }
 }
 
-void Cartridge::clockMapper19() {
+void CartridgeNes::clockMapper19() {
     // 15-bit CPU-cycle IRQ counter.
     if (mapper19IrqEnabled && mapper19IrqCounter < 0x7FFF) {
         mapper19IrqCounter++;
@@ -1700,7 +1700,7 @@ void Cartridge::clockMapper19() {
     }
 }
 
-bool Cartridge::readMapper19Nametable(uint16_t address, uint8_t *value) {
+bool CartridgeNes::readMapper19Nametable(uint16_t address, uint8_t *value) {
     uint16_t offset = (uint16_t)(address & 0x0FFF);
     int page = (offset >> 10) & 3;
     uint8_t reg = mapper19ChrRegs[8 + page];
@@ -1735,7 +1735,7 @@ bool Cartridge::readMapper19Nametable(uint16_t address, uint8_t *value) {
     return true;
 }
 
-bool Cartridge::writeMapper19Nametable(uint16_t address, uint8_t value) {
+bool CartridgeNes::writeMapper19Nametable(uint16_t address, uint8_t value) {
     uint16_t offset = (uint16_t)(address & 0x0FFF);
     int page = (offset >> 10) & 3;
     uint8_t reg = mapper19ChrRegs[8 + page];
@@ -1760,7 +1760,7 @@ bool Cartridge::writeMapper19Nametable(uint16_t address, uint8_t value) {
     return true;
 }
 
-void Cartridge::initializeMapper() {
+void CartridgeNes::initializeMapper() {
     prgBank16 = 0;
     chrBank8 = 0;
     axromLatch = 0;
@@ -1818,7 +1818,7 @@ void Cartridge::initializeMapper() {
     }
 }
 
-void Cartridge::mapperWrite(uint16_t address, uint8_t value, bool consecutive) {
+void CartridgeNes::mapperWrite(uint16_t address, uint8_t value, bool consecutive) {
     switch (mapper) {
     case 1: {
         if ((value & 0x80) != 0) {
@@ -1919,11 +1919,11 @@ void Cartridge::mapperWrite(uint16_t address, uint8_t value, bool consecutive) {
     }
 }
 
-uint8_t Cartridge::read(uint16_t address) {
+uint8_t CartridgeNes::read(uint16_t address) {
     return readWithOpenBus(address, 0);
 }
 
-uint8_t Cartridge::readWithOpenBus(uint16_t address, uint8_t openBus) {
+uint8_t CartridgeNes::readWithOpenBus(uint16_t address, uint8_t openBus) {
     if (!loaded) {
         return openBus;
     }
@@ -1957,7 +1957,7 @@ uint8_t Cartridge::readWithOpenBus(uint16_t address, uint8_t openBus) {
     return value;
 }
 
-void Cartridge::write(uint16_t address, uint8_t value) {
+void CartridgeNes::write(uint16_t address, uint8_t value) {
     if (!loaded) {
         return;
     }
@@ -2010,7 +2010,7 @@ void Cartridge::write(uint16_t address, uint8_t value) {
     }
 }
 
-uint8_t Cartridge::readChr(uint16_t address) const {
+uint8_t CartridgeNes::readChr(uint16_t address) const {
     uint8_t openBus = (uint8_t)(address & 0xFF);
     if (!loaded) {
         return openBus;
@@ -2034,7 +2034,7 @@ uint8_t Cartridge::readChr(uint16_t address) const {
     return ptr[address & 0x03FF];
 }
 
-void Cartridge::writeChr(uint16_t address, uint8_t value) {
+void CartridgeNes::writeChr(uint16_t address, uint8_t value) {
     if (!loaded) {
         return;
     }

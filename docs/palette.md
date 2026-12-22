@@ -17,7 +17,8 @@ color index to 6 bits and the emphasis to 3 bits.
 
 The PPU core still exposes palette RAM indexes (`getPixelColor()` returns the
 0-63 color value after greyscale masking), so existing logic tests are
-unaffected. The Qt6 frontend selects the region from `PpuNes::isPal()` and
-passes the emphasis bits from `PpuNes::getMask()` when converting each frame.
+unaffected. The NES backend (`NesSystem::renderFrame()`) selects the region from
+`PpuNes::isPal()` and passes the emphasis bits from `PpuNes::getMask()` when
+converting each frame.
 
 Palette data source: https://github.com/Gumball2415/pally (MIT-0).

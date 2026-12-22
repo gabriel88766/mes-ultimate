@@ -2,8 +2,9 @@
 
 ## Cartridge (mappers 0, 1, 2, 3, 4, 5, 7, 19, 71)
 
-`Cartridge` in `include/nes/cartridge.hpp` and `src/nes/cartridge.cpp` implements a
-CPU `Bus` for the cartridge address space and exposes a `PpuBus` adapter for
+`CartridgeNes` in `include/nes/cartridge_nes.hpp` and `src/nes/cartridge_nes.cpp`
+implements the common `Cartridge` interface (`include/cartridge.hpp`), a CPU
+`Bus` for the cartridge address space, and a `PpuBus` adapter for
 pattern/CHR memory. It loads iNES files with `loadFile()` or in-memory iNES
 images with `loadData()`.
 
@@ -192,7 +193,7 @@ Mapper-19 (Namco 129/163) behaviour:
 
 ### Bank-switch architecture
 
-`Cartridge` does not copy banks when mapping memory. It keeps two pointer
+`CartridgeNes` does not copy banks when mapping memory. It keeps two pointer
 tables:
 
 - five 8 KiB PRG windows covering `$6000-$FFFF` (PRG-RAM at `$6000-$7FFF`
@@ -216,7 +217,7 @@ paths.
 Cartridge reads that hit no mapped PRG-ROM/PRG-RAM window, disabled
 PRG-RAM (such as MMC1/MMC3 PRG-RAM disable), or unimplemented mapper/ExRAM
 registers return the CPU open-bus value passed to `readWithOpenBus()` rather
-than zero. The plain `Cartridge::read()` helper uses zero as its open-bus
+than zero. The plain `CartridgeNes::read()` helper uses zero as its open-bus
 value for standalone unit tests. Unmapped PPU pattern/CHR reads return the
 low byte of the PPU address, matching the PPU video-memory bus open bus.
 `readNametable()` mappers that return false fall back to the PPU's internal
@@ -244,30 +245,42 @@ and `getControllerButtons(port)` returns that state.
 
 ## Qt6 window
 
+The frontend is split into a console-agnostic `MainWindow` (`src/main.cpp`)
+and NES-specific backend `NesSystem` (`include/nes/nes_system.hpp`,
+`src/nes/nes_system.cpp`). `MainWindow` talks to the backend through the
+common `Emulator` interface (`include/emulator.hpp`), which provides ROM
+loading, resolution, audio samples, master-clock stepping, frame rendering,
+input, and region selection. `NesSystem` owns the NES components, wiring,
+clock rates, region switching, IRQ combining, palette rendering, and
+controller mapping. Common interfaces `Hardware`, `MasterClock`, `Bus`,
+`Cartridge`, and `Emulator` live in `include/`/`src/`; NES-specific code lives
+under `include/nes/` and `src/nes/`.
+
 `src/main.cpp` builds the `mes_ultimate` executable together with
 `src/video_widget.cpp`, `src/settings_window.cpp`, and the Designer-compatible
 forms `ui/mainwindow.ui` and `ui/settingswindow.ui` (processed by CMake
-`AUTOUIC`). It requires Qt6 Widgets and Qt6 Multimedia (for audio output),
-uses no display/audio backend in the core library, and accepts an optional
-ROM path argument:
+`AUTOUIC`). It requires Qt6 Widgets and Qt6 Multimedia (for audio output) and
+uses no display/audio backend in the core library. Command-line arguments are
+not used; launch the window without arguments:
 
 ```sh
-./build/mes_ultimate path/to/rom.nes
+./build/mes_ultimate
 ```
 
 The main window has a standard menu bar with `Load ROM` (file dialog),
 `Select Console: NES`, `Settings`, and `Tools`. `Settings` opens a separate
 window with a sidebar (`Video`, `Audio`, `Input`, `Options`); the Video page
 selects the NTSC/PAL region. The Audio, Input, Options and Tools entries are
-placeholders for now. The window title shows a live FPS counter instead of
-the loaded ROM path.
+placeholders for now. The window title shows a live FPS counter.
 
-The window renders the PPU 256x240 framebuffer with the region-specific
-palette and PPUMASK emphasis bits described in `docs/palette.md`,
-integer-scaled with nearest-neighbour sampling, and paces emulation
-with the real-time master clock (21.477272 MHz NTSC or 26.601712 MHz PAL).
-The PPU divider is 4 on NTSC and 5 on PAL; the CPU, APU and DMA dividers are
-12 and 16 respectively. The CPU runs with decimal mode disabled
+The window renders the framebuffer at the resolution reported by the active
+emulator (256x240 for NES) with the region-specific palette and PPUMASK
+emphasis bits described in `docs/palette.md`, integer-scaled with
+nearest-neighbour sampling. Emulation is paced with the real-time master clock
+(21.477272 MHz NTSC or 26.601712 MHz PAL) when the backend reports that it
+uses a master clock; otherwise the frontend uses the backend's `runFrame()`
+path. The NES PPU divider is 4 on NTSC and 5 on PAL; the CPU, APU and DMA
+dividers are 12 and 16 respectively. The CPU runs with decimal mode disabled
 (`setDecimalEnabled(false)`), matching the NES 2A03/2A07; the D status flag
 remains readable and writable. The full 256x240 framebuffer is drawn, including
 pixels hidden by CRT overscan in either region. Audio produced by the APU is
@@ -281,7 +294,6 @@ supported preferred Int16 rate or stereo fallback) and played through
 - Shift: Select
 - Enter: Start
 - Arrow keys: Up, Down, Left, Right
-- P: temporary NTSC/PAL region toggle (switches video/CPU/APU timing)
 - Escape: close the window
 
 ## Timing note
