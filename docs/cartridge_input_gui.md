@@ -268,7 +268,8 @@ not used; launch the window without arguments:
 ```
 
 The main window has a standard menu bar with `Load ROM` (file dialog),
-`Select Console: NES`, `Settings`, and `Tools`. `Settings` opens a separate
+`Select Console` (switches between NES and Atari 2600 backends; the menu
+title shows the active console), `Settings`, and `Tools`. `Settings` opens a separate
 window with a sidebar (`Video`, `Audio`, `Input`, `Options`); the Video page
 selects the NTSC/PAL region. The Audio, Input, Options and Tools entries are
 placeholders for now. The window title shows a live FPS counter.

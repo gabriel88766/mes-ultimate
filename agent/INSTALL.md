@@ -23,7 +23,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 The build produces `mes_ultimate` (Qt6 window with audio output),
-`test_cpu6502`, `test_ppu`, `test_cartridge`, `test_misc`, `test_apu` and `test_palette` in addition to the
+`test_cpu6502`, `test_ppu`, `test_cartridge`, `test_misc`, `test_apu`, `test_palette` and `test_atari2600` in addition to the
 optional Klaus runner.
 
 To include Klaus Dormann's GPL functional test, fetch it into the ignored

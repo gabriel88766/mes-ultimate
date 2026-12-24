@@ -13,12 +13,18 @@
 #include <cstdio>
 #include <vector>
 
+#include "atari_system.hpp"
 #include "emulator.hpp"
 #include "nes_system.hpp"
 #include "settings_window.hpp"
 #include "ui_mainwindow.h"
 #include "video_widget.hpp"
 
+
+enum ConsoleId {
+    CONSOLE_NES,
+    CONSOLE_ATARI_2600
+};
 
 class MainWindow : public QMainWindow {
 public:
@@ -47,9 +53,10 @@ private:
     int audioSampleRate;
     int audioChannels;
     int timerId;
+    ConsoleId activeConsole;
 
     void setup();
-    void setupNES();
+    void selectConsole(ConsoleId id);
     void setupAudio();
     void flushAudio();
     void captureFrame();
@@ -57,6 +64,7 @@ private:
     void releaseAllKeys();
     void openSettings();
     void loadRomDialog();
+    void resizeImage();
 };
 
 MainWindow::MainWindow() {
@@ -69,6 +77,7 @@ MainWindow::MainWindow() {
     audioSampleRate = 48000;
     audioChannels = 1;
     timerId = 0;
+    activeConsole = CONSOLE_NES;
     ui.setupUi(this);
     ui.videoWidget->installEventFilter(this);
     connect(ui.actionLoadRom, &QAction::triggered, this, [this]() {
@@ -78,7 +87,10 @@ MainWindow::MainWindow() {
         openSettings();
     });
     connect(ui.actionConsoleNes, &QAction::triggered, this, [this]() {
-        ui.actionConsoleNes->setChecked(true);
+        selectConsole(CONSOLE_NES);
+    });
+    connect(ui.actionConsoleAtari2600, &QAction::triggered, this, [this]() {
+        selectConsole(CONSOLE_ATARI_2600);
     });
     setWindowTitle(QString::fromLocal8Bit("MES Ultimate"));
 
@@ -104,11 +116,7 @@ bool MainWindow::loadRom(const QString &path) {
         return false;
     }
     releaseAllKeys();
-    if (image.width() != emulator->getWidth() || image.height() != emulator->getHeight()) {
-        image = QImage(emulator->getWidth(), emulator->getHeight(), QImage::Format_RGB888);
-    }
-    image.fill(qRgb(0, 0, 0));
-    ui.videoWidget->setImage(image);
+    resizeImage();
     previousNs = elapsed.nsecsElapsed();
     fpsTimer.restart();
     fpsFrameCount = 0;
@@ -135,6 +143,10 @@ void MainWindow::openSettings() {
             MainWindow *window = static_cast<MainWindow *>(ctx);
             if (window->emulator != 0) {
                 window->emulator->setPal(pal);
+                if (window->image.width() != window->emulator->getWidth() ||
+                    window->image.height() != window->emulator->getHeight()) {
+                    window->resizeImage();
+                }
             }
         }, this);
         settingsWindow->setPal(emulator != 0 && emulator->isPal());
@@ -269,18 +281,63 @@ void MainWindow::flushAudio() {
     }
 }
 
-void MainWindow::setupNES() {
-    NesSystem *nes = new NesSystem();
-    emulator = nes;
-    emulator->setSampleRate(audioSampleRate);
-    image = QImage(emulator->getWidth(), emulator->getHeight(), QImage::Format_RGB888);
+void MainWindow::resizeImage() {
+    if (emulator == 0) {
+        return;
+    }
+    if (image.width() != emulator->getWidth() || image.height() != emulator->getHeight()) {
+        image = QImage(emulator->getWidth(), emulator->getHeight(), QImage::Format_RGB888);
+    }
     image.fill(qRgb(0, 0, 0));
     ui.videoWidget->setImage(image);
 }
 
+void MainWindow::selectConsole(ConsoleId id) {
+    if (emulator != 0 && activeConsole == id) {
+        ui.actionConsoleNes->setChecked(id == CONSOLE_NES);
+        ui.actionConsoleAtari2600->setChecked(id == CONSOLE_ATARI_2600);
+        return;
+    }
+    Emulator *newEmulator = 0;
+    QString title;
+    switch (id) {
+    case CONSOLE_NES:
+        newEmulator = new NesSystem();
+        title = QString::fromLocal8Bit("Select Console: NES");
+        break;
+    case CONSOLE_ATARI_2600:
+        newEmulator = new AtariSystem();
+        title = QString::fromLocal8Bit("Select Console: Atari 2600");
+        break;
+    default:
+        return;
+    }
+    bool pal = emulator != 0 && emulator->isPal();
+    releaseAllKeys();
+    if (emulator != 0) {
+        delete emulator;
+    }
+    emulator = newEmulator;
+    emulator->setSampleRate(audioSampleRate);
+    emulator->setPal(pal);
+    activeConsole = id;
+    audioBacklog.clear();
+    ui.actionConsoleNes->setChecked(id == CONSOLE_NES);
+    ui.actionConsoleAtari2600->setChecked(id == CONSOLE_ATARI_2600);
+    ui.menuSelectConsole->setTitle(title);
+    resizeImage();
+    if (settingsWindow != 0) {
+        settingsWindow->setPal(emulator->isPal());
+    }
+    previousNs = elapsed.nsecsElapsed();
+    fpsTimer.restart();
+    fpsFrameCount = 0;
+    update();
+}
+
 void MainWindow::setup() {
     setupAudio();
-    setupNES();
+    selectConsole(CONSOLE_NES);
     elapsed.start();
     fpsTimer.start();
     previousNs = 0;

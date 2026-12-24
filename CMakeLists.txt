@@ -26,10 +26,18 @@ add_library(mes_core
     src/nes/nes_system.cpp
     src/nes/apu_nes.cpp
     src/nes/nes_palette.cpp
+    src/atari2600/cpu6507.cpp
+    src/atari2600/tia.cpp
+    src/atari2600/riot6532.cpp
+    src/atari2600/atari_bus.cpp
+    src/atari2600/cartridge_atari.cpp
+    src/atari2600/atari_system.cpp
+    src/atari2600/atari_palette.cpp
 )
 target_include_directories(mes_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/include/nes
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/atari2600
 )
 
 add_executable(mes_ultimate
@@ -68,6 +76,10 @@ if(MES_BUILD_TESTS)
     add_executable(test_palette tests/test_palette.cpp)
     target_link_libraries(test_palette PRIVATE mes_core)
     add_test(NAME palette_unit COMMAND test_palette)
+
+    add_executable(test_atari2600 tests/test_atari2600.cpp)
+    target_link_libraries(test_atari2600 PRIVATE mes_core)
+    add_test(NAME atari2600_unit COMMAND test_atari2600)
 
     add_executable(klaus_runner tests/klaus_runner.cpp)
     target_link_libraries(klaus_runner PRIVATE mes_core)

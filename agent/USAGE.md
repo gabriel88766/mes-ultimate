@@ -9,6 +9,7 @@
 ./build/test_misc
 ./build/test_apu
 ./build/test_palette
+./build/test_atari2600
 ```
 
 ## Run a Klaus test image
@@ -127,7 +128,9 @@ Run a ROM in the Qt6 window:
 ```
 
 Command-line arguments are ignored; load a ROM from the `Load ROM` menu. The
-menu bar contains `Load ROM`, `Select Console: NES`, `Settings` and `Tools`.
+menu bar contains `Load ROM`, `Select Console: NES` (or
+`Select Console: Atari 2600` when that backend is active), `Settings` and
+`Tools`. `Select Console` switches between NES and Atari 2600 backends.
 `Settings` opens a separate window with a sidebar (`Video`, `Audio`, `Input`,
 `Options`); the Video page selects NTSC or PAL. Audio, Input, Options and
 Tools are placeholders for now. The title bar shows a live FPS counter. The UI
@@ -135,16 +138,23 @@ forms live in `ui/` and are processed with Qt's `AUTOUIC`, so they can be
 edited in Qt Designer.
 
 The frontend is console-agnostic: `MainWindow` uses the common `Emulator`
-interface (`include/emulator.hpp`), and `NesSystem` (`src/nes/nes_system.cpp`)
-owns all NES components, clock rates, region switching, IRQ combining and
-palette rendering. Keys: Z=A, X=B, Shift=Select, Enter=Start, arrows=D-pad,
-Escape=close. Region is selected in Settings > Video; it switches the PPU
-(262/312 scanlines, odd-frame skip, OAM refresh), APU and all clock dividers
-plus the real-time master clock rate. The frontend disables CPU decimal mode
-(`setDecimalEnabled(false)`), matching the NES 2A03/2A07; the D flag is still
-readable and writable but ADC/SBC always use binary arithmetic. The window
-plays APU audio when a compatible Qt audio output device is available;
-otherwise it reports a message on stderr and continues silently. The current
-frontend supports mappers 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3),
-5 (MMC5), 7 (AxROM), 19 (Namco 129/163) and 71 (Codemasters); unsupported ROMs
-report an error on stderr.
+interface (`include/emulator.hpp`), `NesSystem` (`src/nes/nes_system.cpp`)
+owns all NES components and `AtariSystem` (`src/atari2600/atari_system.cpp`)
+owns the Atari 2600 components. For NES, keys are Z=A, X=B, Shift=Select,
+Enter=Start, arrows=D-pad, Escape=close; region is selected in Settings >
+Video, switching the PPU (262/312 scanlines, odd-frame skip, OAM refresh),
+APU and all clock dividers plus the real-time master clock rate. The NES
+frontend disables CPU decimal mode (`setDecimalEnabled(false)`), matching the
+NES 2A03/2A07; the D flag remains readable/writable but ADC/SBC use binary
+arithmetic. For Atari 2600, Z is fire (player 0), X is fire (player 1),
+arrows are the player-0 joystick, Shift is console Select, Enter is console
+Reset and Escape closes; the 6507 keeps decimal mode. NTSC uses the 3.579545
+MHz color-burst master clock and PAL uses 3.546894 MHz; frame sizes are
+262x228 or 312x228 color clocks with 160x192 / 160x228 visible output. The
+window plays APU/TIA audio when a compatible Qt audio output device is
+available; otherwise it reports a message on stderr and continues silently.
+NES support covers mappers 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3),
+5 (MMC5), 7 (AxROM), 19 (Namco 129/163) and 71 (Codemasters). Atari 2600
+support covers headerless 2K, 4K, F8, F6, F4, FA, F0, FE, 3F, E0 and E7
+cartridges (with size/signature auto-detection); unsupported ROMs report an
+error on stderr. See `docs/atari2600.md` for backend details.

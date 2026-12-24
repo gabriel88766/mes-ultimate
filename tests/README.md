@@ -21,8 +21,13 @@ PPUMASK emphasis bits. `test_apu` covers the APU channels, NTSC/PAL
 frame counter GET/PUT timing and region switching, noise/DMC period tables,
 mixer tables, NTSC/PAL audio sample generation and DMC DMA stall integration.
 `test_ppu` additionally covers PPU PAL/NTSC region switching, PAL frame and
-VBlank timing and PAL OAM refresh. The Qt6 frontend can be smoke-tested
-without command-line arguments (load a ROM from the menu):
+VBlank timing and PAL OAM refresh. `test_atari2600` covers the Atari 2600
+backend: 6507 address bus, RIOT (6532) RAM/ports/timer/edge detect, TIA
+timing/video/collisions/HMOVE/WSYNC/input/audio, Atari cartridge mappers and
+detection (2K, 4K, F8, F6, F4, FA, F0, FE, 3F, E0, E7), palette data and
+AtariSystem integration. The Qt6 frontend can be smoke-tested without
+command-line arguments (load a ROM from the menu, and switch console with
+Select Console):
 
 ```sh
 ./build/mes_ultimate

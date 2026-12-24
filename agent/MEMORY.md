@@ -31,3 +31,11 @@ root `INSTALL.md`/`USAGE.md` are human-owned.
   Command-line arguments are ignored; region is set from Settings > Video.
 - Tests split: `test_cartridge` covers cartridge/mappers, `test_misc` covers
   controller/bus/PPU-CHR integration.
+- Atari 2600 backend added under `src/atari2600/` and `include/atari2600/`:
+  `Cpu6507`, `Tia`, `Riot6532`, `AtariBus`, `CartridgeAtari`,
+  `AtariSystem`, hardcoded TIA palettes; `Select Console` switches between
+  NES and Atari 2600; `test_atari2600` added; see `docs/atari2600.md`.
+  Current Atari mappers: 2K, 4K, F8, F6, F4, FA, F0, FE, 3F, E0, E7.
+  Open items for review: FE/E0/E7 auto-detection heuristics, exact TIA
+  timing/horizontal position quirks, TIA audio pattern details, paddle UI
+  input, and hardcoded palette choice.

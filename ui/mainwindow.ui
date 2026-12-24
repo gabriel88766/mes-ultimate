@@ -33,6 +33,7 @@
      <string>Select Console: NES</string>
     </property>
     <addaction name="actionConsoleNes"/>
+    <addaction name="actionConsoleAtari2600"/>
    </widget>
    <addaction name="menuSelectConsole"/>
    <addaction name="actionSettings"/>
@@ -52,6 +53,14 @@
    </property>
    <property name="text">
     <string>NES</string>
+   </property>
+  </action>
+  <action name="actionConsoleAtari2600">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Atari 2600</string>
    </property>
   </action>
   <action name="actionSettings">
