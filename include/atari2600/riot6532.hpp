@@ -38,7 +38,9 @@ private:
     int timerInterval;
     int timerPrescaler;
     bool timerHighSpeed;
+    bool timerFlagEnabled;
     bool timerFlag;
+    bool pa7FlagEnabled;
     bool pa7Flag;
     bool pa7PositiveEdge;
     bool pa7Previous;

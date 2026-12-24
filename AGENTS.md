@@ -13,6 +13,7 @@
 - Some urls may be blocked to AI, if you need any file, give me the command you tried to run and I will try to get the file for you
 - You must not write or read from files outside this directory, this includes /tmp
 - You are encouraged to commit your changes to the local repository after the task is complete.
+- When you are unsure of some behavior because the documentation is poor, never forget to state it after you finish the task.
 
 ## CODE
 
