@@ -132,7 +132,7 @@ static void testRiotRamPortsAndTimer() {
     uint8_t intim = timer.read(0x0284);
     checkEq(intim, 0xFE, "RIOT INTIM read");
     check(!timer.getTimerFlag(), "RIOT INTIM read clears flag");
-    check(!timer.isTimerHighSpeed(), "RIOT INTIM read restores interval");
+    check(timer.isTimerHighSpeed(), "RIOT INTIM read keeps high-speed mode");
     timer.tick();
     checkEq(timer.getTimerValue(), 0xFD, "RIOT TIM1T decrements next cycle after read");
 
@@ -162,6 +162,16 @@ static void testRiotRamPortsAndTimer() {
     uint8_t instat = edge.read(0x0285);
     check((instat & 0x40) != 0, "RIOT INSTAT returns PA7 flag");
     check(!edge.getPa7Flag(), "RIOT INSTAT read clears PA7 flag");
+
+    Riot6532 edgeDisabled;
+    edgeDisabled.setPortAInput(0x00);
+    edgeDisabled.tick();
+    edgeDisabled.write(0x0284, 0); // negative edge, interrupt disabled
+    edgeDisabled.setPortAInput(0x80);
+    edgeDisabled.tick();
+    edgeDisabled.setPortAInput(0x00);
+    edgeDisabled.tick();
+    check(edgeDisabled.getPa7Flag(), "RIOT PA7 flag sets even with interrupt disabled");
 }
 
 static void advanceTia(Tia &tia, int count) {
@@ -264,6 +274,31 @@ static void testTiaPlayfieldColorsAndPriority() {
     advanceTiaFrame(priority);
     checkEq(priority.getColorIndex(3, 0), 0x23, "TIA PF priority hides player");
     checkEq(priority.getColorIndex(9, 0), 0x34, "TIA player outside PF still visible");
+
+    Tia priorityScore;
+    priorityScore.reset();
+    priorityScore.writeRegister(0x09, 0x22);
+    priorityScore.writeRegister(0x06, 0x68);
+    priorityScore.writeRegister(0x07, 0x8A);
+    priorityScore.writeRegister(0x08, 0x46);
+    priorityScore.writeRegister(0x0A, 0x06); // PF priority + score ignored
+    priorityScore.writeRegister(0x0D, 0x10);
+    advanceTiaFrame(priorityScore);
+    checkEq(priorityScore.getColorIndex(0, 0), 0x23,
+            "TIA PF priority ignores score bit and uses COLUPF");
+
+    Tia scoreOverPlayer;
+    scoreOverPlayer.reset();
+    scoreOverPlayer.writeRegister(0x09, 0x22);
+    scoreOverPlayer.writeRegister(0x06, 0x68);
+    scoreOverPlayer.writeRegister(0x07, 0x8A);
+    scoreOverPlayer.writeRegister(0x0A, 0x02); // score mode
+    scoreOverPlayer.writeRegister(0x0D, 0x10); // PF0 bit at x 0-3
+    scoreOverPlayer.writeRegister(0x11, 0); // RESP1 during HBlank -> x=3
+    scoreOverPlayer.writeRegister(0x1C, 0xFF); // GRP1 all pixels
+    advanceTiaFrame(scoreOverPlayer);
+    checkEq(scoreOverPlayer.getColorIndex(3, 0), 0x34,
+            "TIA left score PF has P0 priority over player 1");
 }
 
 static void testTiaPlayersMissilesBallAndCollisions() {
@@ -646,6 +681,14 @@ static void testAtariBusMirrors() {
     checkEq(bus.read(0x0289), 0x0F, "Atari bus RIOT I/O mirror");
     bus.write(0x0009, 0x46); // COLUBK
     checkEq(tia.readRegister(0x0E), 0x00, "TIA unused read address reads zero");
+    bus.write(0x0049, 0x88); // TIA write mirror at +$40
+    checkEq(tia.lastWritten[0x09], 0x88, "Atari bus TIA $40 write mirror");
+    bus.write(0x0109, 0x66); // TIA address mirror at +$100
+    checkEq(tia.lastWritten[0x09], 0x66, "Atari bus TIA $100 write mirror");
+    riot.setPortAInput(0);
+    tia.writeRegister(0x01, 0x00);
+    tia.setFireButton(0, false);
+    checkEq(bus.read(0x013C) & 0x80, 0x80, "Atari bus TIA input $100 mirror");
 }
 
 static std::vector<uint8_t> makeTinyAtariRom() {

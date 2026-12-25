@@ -16,9 +16,11 @@ root `INSTALL.md`/`USAGE.md` are human-owned.
 
 - Cartridge (`src/nes/cartridge_nes.cpp`, `CartridgeNes`) implements the common
   `Cartridge` interface; more mappers are planned.
-- New emulators, menus and extras are planned. Main window menubar and
-  Settings window now exist in Designer-compatible `ui/mainwindow.ui` and
-  `ui/settingswindow.ui`; Audio/Input/Options/Tools remain TODO.
+- New emulators, menus and extras are planned. Main window menubar,
+  Settings window and Tools window exist in Designer-compatible
+  `ui/mainwindow.ui`, `ui/settingswindow.ui` and `ui/toolswindow.ui`;
+  Audio/Input/Options remain TODO. Tools contains the Atari-only debugger
+  (NES debugger TODO); Reset resets NES or Atari.
 - Removed stale references to `tmp/task*` from `docs/`.
 - Keep `agent/INSTALL.md` / `agent/USAGE.md` updated as the feature set grows.
 - NES palettes are hardcoded in `src/nes/nes_palette.cpp` (pally MIT-0 data:
@@ -36,6 +38,9 @@ root `INSTALL.md`/`USAGE.md` are human-owned.
   `AtariSystem`, hardcoded TIA palettes; `Select Console` switches between
   NES and Atari 2600; `test_atari2600` added; see `docs/atari2600.md`.
   Current Atari mappers: 2K, 4K, F8, F6, F4, FA, F0, FE, 3F, E0, E7.
-  Open items for review: FE/E0/E7 auto-detection heuristics, exact TIA
-  timing/horizontal position quirks, TIA audio pattern details, paddle UI
-  input, and hardcoded palette choice.
+  Open items: FE/E0/E7 auto-detection heuristics, exact TIA
+  timing/horizontal position quirks, HMOVE outside HBlank, TIA audio pattern
+  details, paddle UI input, hardcoded palette choice, RIOT IRQ enable output
+  not modeled (6507 has no IRQ pin), and RIOT timer read/underflow
+  cycle-coincidence race not modeled. River Raid boots/renders and is
+  playable enough on this branch.

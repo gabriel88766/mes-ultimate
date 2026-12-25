@@ -799,15 +799,11 @@ uint8_t Tia::computePixel(int x) {
 
     uint8_t color;
     if ((ctrlpf & 0x04) != 0) {
-        if (pf) {
-            if ((ctrlpf & 0x02) != 0) {
-                color = (x < 80) ? colup0 : colup1;
-            } else {
-                color = colupf;
-            }
-        } else if (bl){
+        // Playfield priority: PF/BL always win over players/missiles;
+        // the score bit is ignored in this mode.
+        if (pf || bl) {
             color = colupf;
-        }else if (p0 || m0) {
+        } else if (p0 || m0) {
             color = colup0;
         } else if (p1 || m1) {
             color = colup1;
@@ -815,17 +811,12 @@ uint8_t Tia::computePixel(int x) {
             color = colubk;
         }
     } else {
-        if (p0 || m0) {
+        bool score = (ctrlpf & 0x02) != 0;
+        if (p0 || m0 || (pf && score && x < 80)) {
             color = colup0;
-        } else if (p1 || m1) {
+        } else if (p1 || m1 || (pf && score && x >= 80)) {
             color = colup1;
-        } else if (pf) {
-            if ((ctrlpf & 0x02) != 0) {
-                color = (x < 80) ? colup0 : colup1;
-            } else {
-                color = colupf;
-            }
-        } else if (bl) {
+        } else if (pf || bl) {
             color = colupf;
         } else {
             color = colubk;

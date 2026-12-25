@@ -257,11 +257,12 @@ controller mapping. Common interfaces `Hardware`, `MasterClock`, `Bus`,
 under `include/nes/` and `src/nes/`.
 
 `src/main.cpp` builds the `mes_ultimate` executable together with
-`src/video_widget.cpp`, `src/settings_window.cpp`, and the Designer-compatible
-forms `ui/mainwindow.ui` and `ui/settingswindow.ui` (processed by CMake
-`AUTOUIC`). It requires Qt6 Widgets and Qt6 Multimedia (for audio output) and
-uses no display/audio backend in the core library. Command-line arguments are
-not used; launch the window without arguments:
+`src/video_widget.cpp`, `src/settings_window.cpp`, `src/tools_window.cpp`, and
+the Designer-compatible forms `ui/mainwindow.ui`, `ui/settingswindow.ui` and
+`ui/toolswindow.ui` (processed by CMake `AUTOUIC`). It requires Qt6 Widgets
+and Qt6 Multimedia (for audio output) and uses no display/audio backend in the
+core library. Command-line arguments are not used; launch the window without
+arguments:
 
 ```sh
 ./build/mes_ultimate
@@ -269,10 +270,13 @@ not used; launch the window without arguments:
 
 The main window has a standard menu bar with `Load ROM` (file dialog),
 `Select Console` (switches between NES and Atari 2600 backends; the menu
-title shows the active console), `Settings`, and `Tools`. `Settings` opens a separate
-window with a sidebar (`Video`, `Audio`, `Input`, `Options`); the Video page
-selects the NTSC/PAL region. The Audio, Input, Options and Tools entries are
-placeholders for now. The window title shows a live FPS counter.
+title shows the active console), `Settings`, `Tools` and `Reset`. `Settings`
+opens a separate window with a sidebar (`Video`, `Audio`, `Input`, `Options`);
+the Video page selects the NTSC/PAL region. The Audio, Input and Options
+entries are placeholders for now. `Tools > Debugger` opens a Tools window with
+a `Debugger` sidebar button; the debugger is currently Atari 2600 only (NES is
+TODO) and pauses main emulation while visible. `Reset` resets the active
+console. The window title shows a live FPS counter.
 
 The window renders the framebuffer at the resolution reported by the active
 emulator (256x240 for NES) with the region-specific palette and PPUMASK

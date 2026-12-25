@@ -130,10 +130,13 @@ Run a ROM in the Qt6 window:
 Command-line arguments are ignored; load a ROM from the `Load ROM` menu. The
 menu bar contains `Load ROM`, `Select Console: NES` (or
 `Select Console: Atari 2600` when that backend is active), `Settings` and
-`Tools`. `Select Console` switches between NES and Atari 2600 backends.
-`Settings` opens a separate window with a sidebar (`Video`, `Audio`, `Input`,
-`Options`); the Video page selects NTSC or PAL. Audio, Input, Options and
-Tools are placeholders for now. The title bar shows a live FPS counter. The UI
+`Tools`, and `Reset`. `Select Console` switches between NES and Atari 2600
+backends. `Settings` opens a separate window with a sidebar (`Video`, `Audio`,
+`Input`, `Options`); the Video page selects NTSC or PAL. Audio, Input and
+Options are placeholders for now. `Tools > Debugger` opens a Tools window with
+a single `Debugger` sidebar button; the debugger is Atari 2600 only for now
+(NES is TODO) and pauses main emulation while visible. `Reset` resets the
+active NES or Atari system. The title bar shows a live FPS counter. The UI
 forms live in `ui/` and are processed with Qt's `AUTOUIC`, so they can be
 edited in Qt Designer.
 

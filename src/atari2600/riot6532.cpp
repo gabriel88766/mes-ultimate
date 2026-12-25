@@ -20,9 +20,7 @@ void Riot6532::reset() {
     timerInterval = 1;
     timerPrescaler = 1;
     timerHighSpeed = false;
-    timerFlagEnabled = false;
     timerFlag = false;
-    pa7FlagEnabled = false;
     pa7Flag = false;
     pa7PositiveEdge = false;
     pa7Previous = true;
@@ -63,7 +61,7 @@ uint8_t Riot6532::getPortBInput() const {
 void Riot6532::decrementTimer() {
     if (timerValue == 0) {
         timerValue = 0xFF;
-        if(timerFlagEnabled) timerFlag = true;
+        timerFlag = true;
         timerHighSpeed = true;
     } else {
         timerValue = (uint8_t)(timerValue - 1);
@@ -74,7 +72,7 @@ void Riot6532::updatePa7() {
     bool level = (effectivePortA() & 0x80) != 0;
     if (level != pa7Previous) {
         if ((pa7PositiveEdge && level) || (!pa7PositiveEdge && !level)) {
-            if(pa7FlagEnabled) pa7Flag = true;
+            pa7Flag = true;
         }
     }
     pa7Previous = level;
@@ -110,7 +108,6 @@ uint8_t Riot6532::read(uint16_t address) {
     if ((reg & 0x05) == 0x04) {
         uint8_t value = timerValue;
         timerFlag = false;
-        timerFlagEnabled = reg & 0x08;
         // timerHighSpeed = false; //Not found in datasheet
         return value;
     }
@@ -146,7 +143,6 @@ void Riot6532::write(uint16_t address, uint8_t value) {
     if ((reg & 0x14) == 0x14) {
         timerInterval = RIOT_INTERVALS[reg & 0x03];
         timerValue = value;
-        timerFlagEnabled = reg & 0x08;
         timerFlag = false;
         timerHighSpeed = false;
         timerPrescaler = timerInterval;
@@ -154,7 +150,6 @@ void Riot6532::write(uint16_t address, uint8_t value) {
         return;
     }
     if((reg & 0x14) == 0x04){
-        pa7FlagEnabled = (reg & 0x02) != 0;
         pa7PositiveEdge = (reg & 0x01) != 0;
     }
 }
