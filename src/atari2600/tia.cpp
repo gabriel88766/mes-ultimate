@@ -240,6 +240,12 @@ void Tia::reset() {
     posMissile[0] = 0;
     posMissile[1] = 0;
     posBall = 0;
+    for (int i = 0; i < 2; i++) {
+        pendingPlayerPos[i] = 0;
+        pendingPlayerValid[i] = false;
+        pendingMissilePos[i] = 0;
+        pendingMissileValid[i] = false;
+    }
 
     collisionM0P = 0;
     collisionM1P = 0;
@@ -274,6 +280,14 @@ void Tia::reset() {
     displayBuffer = 0;
     frameReady = false;
     hmoveBlank = false;
+    hmovePending = false;
+    hmoveSecCountdown = 0;
+    hmovePulseStartDelay = 0;
+    hmoveActive = false;
+    hmovePulseCountdown = 0;
+    for (int i = 0; i < 5; i++) {
+        hmovePulsesLeft[i] = 0;
+    }
     memset(frameBuffer, 0, sizeof(frameBuffer));
     updateRdy(true);
 }
@@ -289,6 +303,19 @@ void Tia::setPal(bool value) {
     writeBuffer = 0;
     displayBuffer = 0;
     frameReady = false;
+    hmoveBlank = false;
+    hmovePending = false;
+    hmoveSecCountdown = 0;
+    hmovePulseStartDelay = 0;
+    hmoveActive = false;
+    hmovePulseCountdown = 0;
+    for (int i = 0; i < 5; i++) {
+        hmovePulsesLeft[i] = 0;
+    }
+    for (int i = 0; i < 2; i++) {
+        pendingPlayerValid[i] = false;
+        pendingMissileValid[i] = false;
+    }
     memset(frameBuffer, 0, sizeof(frameBuffer));
 }
 
@@ -367,36 +394,100 @@ int Tia::beamX() const {
     return dot - 68;
 }
 
-void Tia::setPlayerPosition(int index, int x, int y) {
-    if (index == 0) {
-        posPlayer[0] = x;
-        posMissile[0] = y;
-    } else {
-        posPlayer[1] = x;
-        posMissile[1] = y;
-    }
-}
-
-void Tia::applyMotion(uint8_t reg, int *position) {
-    int value = (reg >> 4) & 0x0F;
-    int motion = (value < 8) ? value : (value - 16);
-    int result = *position - motion;
-    result %= 160;
-    if (result < 0) {
-        result += 160;
-    }
-    *position = result;
-}
-
 int Tia::lockedMissilePosition(int index) const {
     uint8_t nusiz = (index == 0) ? nusiz0 : nusiz1;
-    int offset = 3;
+    int offset = 4;
     if ((nusiz & 0x07) == 5) {
         offset = 6;
     } else if ((nusiz & 0x07) == 7) {
         offset = 10;
     }
     return (posPlayer[index] + offset) % 160;
+}
+
+void Tia::updateLockedMissiles() {
+    if (resmp0) {
+        posMissile[0] = lockedMissilePosition(0);
+    }
+    if (resmp1) {
+        posMissile[1] = lockedMissilePosition(1);
+    }
+}
+
+void Tia::applyPendingPositions() {
+    for (int i = 0; i < 2; i++) {
+        if (pendingPlayerValid[i]) {
+            posPlayer[i] = pendingPlayerPos[i];
+            pendingPlayerValid[i] = false;
+        }
+        if (pendingMissileValid[i]) {
+            posMissile[i] = pendingMissilePos[i];
+            pendingMissileValid[i] = false;
+        }
+    }
+    updateLockedMissiles();
+}
+
+void Tia::fireHmoveSec() {
+    if (!hmoveActive) {
+        hmovePulsesLeft[0] = (((hmp0 >> 4) & 0x0F) ^ 0x08);
+        hmovePulsesLeft[1] = (((hmp1 >> 4) & 0x0F) ^ 0x08);
+        hmovePulsesLeft[2] = (((hmm0 >> 4) & 0x0F) ^ 0x08);
+        hmovePulsesLeft[3] = (((hmm1 >> 4) & 0x0F) ^ 0x08);
+        hmovePulsesLeft[4] = (((hmbl >> 4) & 0x0F) ^ 0x08);
+        bool any = false;
+        for (int i = 0; i < 5; i++) {
+            if (hmovePulsesLeft[i] > 0) {
+                any = true;
+            }
+        }
+        hmoveActive = any;
+        hmovePulseCountdown = hmovePulseStartDelay;
+    }
+    if (dot < 68) {
+        hmoveBlank = true;
+        posPlayer[0] = (posPlayer[0] + 8) % 160;
+        posPlayer[1] = (posPlayer[1] + 8) % 160;
+        posMissile[0] = (posMissile[0] + 8) % 160;
+        posMissile[1] = (posMissile[1] + 8) % 160;
+        posBall = (posBall + 8) % 160;
+        updateLockedMissiles();
+    }
+}
+
+void Tia::emitHmovePulse() {
+    bool blank = dot < (hmoveBlank ? 76 : 68);
+    int *positions[5];
+    positions[0] = &posPlayer[0];
+    positions[1] = &posPlayer[1];
+    positions[2] = &posMissile[0];
+    positions[3] = &posMissile[1];
+    positions[4] = &posBall;
+    for (int i = 0; i < 5; i++) {
+        if (hmovePulsesLeft[i] <= 0) {
+            continue;
+        }
+        hmovePulsesLeft[i]--;
+        if (blank) {
+            int value = *positions[i] - 1;
+            if (value < 0) {
+                value += 160;
+            }
+            *positions[i] = value;
+        }
+    }
+    if (blank) {
+        updateLockedMissiles();
+    }
+    bool any = false;
+    for (int i = 0; i < 5; i++) {
+        if (hmovePulsesLeft[i] > 0) {
+            any = true;
+        }
+    }
+    if (!any) {
+        hmoveActive = false;
+    }
 }
 
 uint8_t Tia::readReg(uint8_t address) {
@@ -525,17 +616,26 @@ void Tia::writeReg(uint8_t address, uint8_t value) {
         int index = address - 0x10;
         int x = beamX();
         if (x < 0) {
-            setPlayerPosition(index, 3, 2);
+            posPlayer[index] = 3;
+            pendingPlayerValid[index] = false;
         } else {
-            setPlayerPosition(index, (x + 5) % 160, (x + 4) % 160);
+            pendingPlayerPos[index] = (x + 5) % 160;
+            pendingPlayerValid[index] = true;
         }
+        updateLockedMissiles();
         break;
     }
     case 0x12:
     case 0x13: {
         int index = address - 0x12;
         int x = beamX();
-        posMissile[index] = (x < 0) ? 2 : (x + 4) % 160;
+        if (x < 0) {
+            posMissile[index] = 2;
+            pendingMissileValid[index] = false;
+        } else {
+            pendingMissilePos[index] = (x + 4) % 160;
+            pendingMissileValid[index] = true;
+        }
         break;
     }
     case 0x14: {
@@ -612,6 +712,9 @@ void Tia::writeReg(uint8_t address, uint8_t value) {
             posMissile[0] = lockedMissilePosition(0);
         }
         resmp0 = newLock;
+        if (newLock) {
+            posMissile[0] = lockedMissilePosition(0);
+        }
         break;
     }
     case 0x29: {
@@ -620,24 +723,25 @@ void Tia::writeReg(uint8_t address, uint8_t value) {
             posMissile[1] = lockedMissilePosition(1);
         }
         resmp1 = newLock;
-        break;
-    }
-    case 0x2A:
-        applyMotion(hmp0, &posPlayer[0]);
-        applyMotion(hmp1, &posPlayer[1]);
-        applyMotion(hmm0, &posMissile[0]);
-        applyMotion(hmm1, &posMissile[1]);
-        applyMotion(hmbl, &posBall);
-        if (resmp0) {
-            posMissile[0] = lockedMissilePosition(0);
-        }
-        if (resmp1) {
+        if (newLock) {
             posMissile[1] = lockedMissilePosition(1);
         }
-        if (dot < 68) {
-            hmoveBlank = true;
-        }
         break;
+    }
+    case 0x2A: {
+        hmovePending = true;
+        int deltaSec = 4;
+        while (((dot + deltaSec) & 3) != 1) {
+            deltaSec++;
+        }
+        int deltaPulse = 7;
+        while (((dot + deltaPulse) & 3) != 1) {
+            deltaPulse++;
+        }
+        hmoveSecCountdown = deltaSec;
+        hmovePulseStartDelay = deltaPulse - deltaSec;
+        break;
+    }
     case 0x2B:
         hmp0 = 0;
         hmp1 = 0;
@@ -881,6 +985,35 @@ void Tia::tick() {
         }
     }
 
+    bool hmoveSecFired = false;
+    if (hmovePending) {
+        if (hmoveSecCountdown <= 0) {
+            hmovePending = false;
+            fireHmoveSec();
+            hmoveSecFired = true;
+        } else {
+            hmoveSecCountdown--;
+        }
+    }
+    if (hmoveActive) {
+        if (hmoveSecFired) {
+            if (hmovePulseCountdown <= 0) {
+                emitHmovePulse();
+                if (hmoveActive) {
+                    hmovePulseCountdown = 4;
+                }
+            }
+        } else if (hmovePulseCountdown > 0) {
+            hmovePulseCountdown--;
+            if (hmovePulseCountdown <= 0) {
+                emitHmovePulse();
+                if (hmoveActive) {
+                    hmovePulseCountdown = 4;
+                }
+            }
+        }
+    }
+
     if (dot == 0 || dot == 114) {
         clockSound();
     }
@@ -909,14 +1042,7 @@ void Tia::tick() {
     int x = dot - 68;
     if (x >= 0 && x < FRAME_WIDTH) {
         uint8_t color = computePixel(x);
-        bool combBlank = false;
-        if (hmoveBlank) {
-            if (x < 8) {
-                combBlank = true;
-            } else {
-                hmoveBlank = false;
-            }
-        }
+        bool combBlank = hmoveBlank && dot < 76;
         int row = scanline - visibleStart;
         if (row >= 0 && row < visibleHeight) {
             bool blank = ((vblank & 0x02) != 0) || ((vsync & 0x02) != 0) || combBlank;
@@ -932,6 +1058,8 @@ void Tia::tick() {
             finishFrame();
             scanline = 0;
         }
+        applyPendingPositions();
+        hmoveBlank = false;
     }
 
     sampleAccumulator += (double)sampleRate;

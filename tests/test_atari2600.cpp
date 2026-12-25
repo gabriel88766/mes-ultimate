@@ -190,6 +190,16 @@ static void advanceTiaFrame(Tia &tia) {
     check(tia.isFrameReady(), "TIA frame becomes ready");
 }
 
+static void prepareTiaPlayerAt20(Tia &tia) {
+    tia.reset();
+    tia.writeRegister(0x09, 0x22); // COLUBK
+    tia.writeRegister(0x06, 0x68); // COLUP0
+    advanceTia(tia, 83); // visible x=15
+    tia.writeRegister(0x10, 0); // RESP0 -> next line x=20
+    tia.writeRegister(0x1B, 0x80); // GRP0 D7 first pixel
+    advanceTia(tia, 228 - 83); // finish the line; pending position applies
+}
+
 static void testTiaFrameTimingAndPalette() {
     Tia tia;
     tia.reset();
@@ -389,6 +399,51 @@ static void testTiaPlayersMissilesBallAndCollisions() {
     checkEq(ball.getColorIndex(3, 0), 0x23, "TIA ball pixel 1");
     checkEq(ball.getColorIndex(4, 0), 0x11, "TIA ball ends");
 
+    Tia respMissile;
+    respMissile.reset();
+    respMissile.writeRegister(0x09, 0x22);
+    respMissile.writeRegister(0x06, 0x68);
+    respMissile.writeRegister(0x12, 0); // RESM0 -> missile x=2
+    advanceTia(respMissile, 83);
+    respMissile.writeRegister(0x10, 0); // RESP0 -> player pending x=20
+    respMissile.writeRegister(0x1B, 0x80); // GRP0
+    respMissile.writeRegister(0x1D, 0x02); // ENAM0
+    advanceTia(respMissile, 228 - 83);
+    advanceTiaFrame(respMissile);
+    checkEq(respMissile.getColorIndex(20, 0), 0x34,
+            "TIA RESP0 positions player");
+    checkEq(respMissile.getColorIndex(2, 0), 0x34,
+            "TIA RESP0 leaves missile position unchanged");
+    checkEq(respMissile.getColorIndex(19, 0), 0x11,
+            "TIA RESP0 does not place missile at player reset offset");
+
+    Tia visibleResp;
+    visibleResp.reset();
+    visibleResp.writeRegister(0x09, 0x22);
+    visibleResp.writeRegister(0x06, 0x68);
+    advanceTia(visibleResp, 40 * 228); // first visible line
+    advanceTia(visibleResp, 83);
+    visibleResp.writeRegister(0x10, 0);
+    visibleResp.writeRegister(0x1B, 0x80);
+    advanceTia(visibleResp, 228 - 83);
+    checkEq(visibleResp.getColorIndex(20, 0), 0x11,
+            "TIA visible RESP main copy not on strobe line");
+    advanceTia(visibleResp, 68 + 25);
+    checkEq(visibleResp.getColorIndex(20, 1), 0x34,
+            "TIA visible RESP main copy appears next line");
+
+    Tia resmp;
+    resmp.reset();
+    resmp.writeRegister(0x09, 0x22);
+    resmp.writeRegister(0x06, 0x68);
+    resmp.writeRegister(0x10, 0); // player x=3
+    resmp.writeRegister(0x28, 0x02);
+    resmp.writeRegister(0x28, 0x00);
+    resmp.writeRegister(0x1D, 0x02); // ENAM0
+    advanceTiaFrame(resmp);
+    checkEq(resmp.getColorIndex(7, 0), 0x34, "TIA RESMP normal offset +4");
+    checkEq(resmp.getColorIndex(6, 0), 0x11, "TIA RESMP no pixel before offset");
+
     Tia collision;
     collision.reset();
     collision.writeRegister(0x0D, 0xF0); // playfield everywhere left
@@ -412,18 +467,68 @@ static void testTiaPlayersMissilesBallAndCollisions() {
     checkEq(hmoveComb.getColorIndex(7, 0), 0x00, "TIA HMOVE comb pixel 7 blank");
     checkEq(hmoveComb.getColorIndex(8, 0), 0x23, "TIA HMOVE comb ends at pixel 8");
 
-    Tia hmove;
-    hmove.reset();
-    hmove.writeRegister(0x09, 0x22);
-    hmove.writeRegister(0x06, 0x68);
-    advanceTia(hmove, 83); // dot 83 -> visible x=15
-    hmove.writeRegister(0x10, 0); // RESP0 -> x=20
-    hmove.writeRegister(0x20, 0xF0); // -1 => move right 1 -> x=21
-    hmove.writeRegister(0x2A, 0); // HMOVE while visible (no comb)
-    hmove.writeRegister(0x1B, 0x80);
-    advanceTiaFrame(hmove);
-    checkEq(hmove.getColorIndex(21, 0), 0x34, "TIA HMOVE right motion");
-    checkEq(hmove.getColorIndex(20, 0), 0x11, "TIA HMOVE old position empty");
+    struct HmoveCase {
+        uint8_t hmp0;
+        int expectedX;
+        const char *message;
+    };
+    const HmoveCase hmoveCases[] = {
+        { 0x00, 20, "TIA HMOVE zero motion" },
+        { 0x10, 19, "TIA HMOVE left 1" },
+        { 0x70, 13, "TIA HMOVE left 7" },
+        { 0x80, 28, "TIA HMOVE right 8" },
+        { 0xF0, 21, "TIA HMOVE right 1" }
+    };
+    for (size_t i = 0; i < sizeof(hmoveCases) / sizeof(hmoveCases[0]); i++) {
+        Tia hmove;
+        prepareTiaPlayerAt20(hmove);
+        hmove.writeRegister(0x20, hmoveCases[i].hmp0);
+        hmove.writeRegister(0x2A, 0);
+        advanceTiaFrame(hmove);
+        checkEq(hmove.getColorIndex(hmoveCases[i].expectedX, 0), 0x34,
+                hmoveCases[i].message);
+    }
+
+    Tia hmclr;
+    prepareTiaPlayerAt20(hmclr);
+    hmclr.writeRegister(0x20, 0x70);
+    hmclr.writeRegister(0x2B, 0);
+    hmclr.writeRegister(0x2A, 0);
+    advanceTiaFrame(hmclr);
+    checkEq(hmclr.getColorIndex(20, 0), 0x34, "TIA HMCLR cancels motion");
+
+    Tia earlyHmove;
+    prepareTiaPlayerAt20(earlyHmove);
+    advanceTia(earlyHmove, 219); // late in the line, cycle 73
+    earlyHmove.writeRegister(0x20, 0x00); // early HMOVE: 8 left
+    earlyHmove.writeRegister(0x2A, 0);
+    advanceTiaFrame(earlyHmove);
+    checkEq(earlyHmove.getColorIndex(12, 0), 0x34,
+            "TIA early HMOVE value 0 moves 8 left");
+    checkEq(earlyHmove.getColorIndex(0, 0), 0x11,
+            "TIA early HMOVE has no comb");
+
+    Tia visibleHmove;
+    prepareTiaPlayerAt20(visibleHmove);
+    advanceTia(visibleHmove, 83);
+    visibleHmove.writeRegister(0x20, 0xF0);
+    visibleHmove.writeRegister(0x2A, 0); // visible HMOVE pulses do not move
+    advanceTiaFrame(visibleHmove);
+    checkEq(visibleHmove.getColorIndex(20, 0), 0x34,
+            "TIA visible HMOVE does not move object");
+    checkEq(visibleHmove.getColorIndex(21, 0), 0x11,
+            "TIA visible HMOVE old position remains");
+
+    Tia lateHmove;
+    prepareTiaPlayerAt20(lateHmove);
+    advanceTia(lateHmove, 39 * 228 + 225); // visible line, cycle 75
+    lateHmove.writeRegister(0x20, 0x80); // right 8, comb on next line
+    lateHmove.writeRegister(0x2A, 0);
+    advanceTia(lateHmove, 3 + 228 + 68 + 30);
+    checkEq(lateHmove.getColorIndex(0, 1), 0x00,
+            "TIA late HMOVE comb appears on next line");
+    checkEq(lateHmove.getColorIndex(28, 1), 0x34,
+            "TIA late HMOVE motion appears on next line");
 }
 
 static void testTiaInputsAudioAndWsyc() {

@@ -97,6 +97,10 @@ private:
     int posPlayer[2];
     int posMissile[2];
     int posBall;
+    int pendingPlayerPos[2];
+    bool pendingPlayerValid[2];
+    int pendingMissilePos[2];
+    bool pendingMissileValid[2];
 
     uint8_t collisionM0P;
     uint8_t collisionM1P;
@@ -136,6 +140,12 @@ private:
     int displayBuffer;
     bool frameReady;
     bool hmoveBlank;
+    bool hmovePending;
+    int hmoveSecCountdown;
+    int hmovePulseStartDelay;
+    bool hmoveActive;
+    int hmovePulseCountdown;
+    int hmovePulsesLeft[5];
 
     void (*rdyCallback)(void *, bool);
     void *rdyContext;
@@ -146,9 +156,11 @@ private:
     void applyRegion();
     void writeReg(uint8_t address, uint8_t value);
     uint8_t readReg(uint8_t address);
-    void setPlayerPosition(int index, int x, int y);
-    void applyMotion(uint8_t reg, int *position);
     int lockedMissilePosition(int index) const;
+    void updateLockedMissiles();
+    void applyPendingPositions();
+    void fireHmoveSec();
+    void emitHmovePulse();
     int beamX() const;
     void clockSound();
     void clockAudioSample();

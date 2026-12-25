@@ -61,9 +61,19 @@ https://www.qotile.net/minidig/docs/tia_color.html.
 
 Horizontal object positions are modeled from the current beam position when
 RESP/RESM/RESBL is written (players +5 / missiles and ball +4 on visible
-pixels; players +3 / missiles and ball +2 during horizontal blank). HMOVE
-motion uses the signed 4-bit value in bits 4-7 (positive moves left,
-negative moves right) modulo 160.
+pixels; players +3 / missiles and ball +2 during horizontal blank). RESP and
+RESM resets during the visible line apply to the next line (the main copy does
+not start on the strobe line); RESBL starts the ball on the strobe line.
+Player resets do not affect the associated missile. RESMP normal/double/quad
+locked missile offsets are +4/+6/+10 from the player position.
+
+HMOVE schedules its SEC and motion pulses on the TIA color-clock grid:
+normal in-blank HMOVE extends blanking by 8 clocks (comb) and applies signed
+motion from the 4-bit HMP/HMM/HMBL value (positive left, negative right);
+early strobes late in the preceding line give left-only motion without comb;
+late strobes land on the next line with comb. HMCLR clears all five motion
+registers. Visible-scanline pulse distortion and the 24-cycle HMOVE write
+window are still approximate.
 
 ## RIOT 6532
 
@@ -128,8 +138,9 @@ ignored.
 - NES debugger is TODO.
 - Paddle/driving controllers are not exposed in the Qt input UI.
 - TIA audio pattern details are simplified.
-- HMOVE behavior outside horizontal blank is basic; exact horizontal
-  positioning timing quirks are approximate.
+- Visible-scanline HMOVE pulse distortion, the 24-cycle HMOVE register-write
+  window, and full position-counter re-trigger/mid-line copy timing quirks are
+  approximate.
 - FE/E0/E7 cartridge mapper auto-detection is heuristic and may need
   `loadDataWithMapper()` overrides for ambiguous images.
 - RIOT IRQ output enables are not modeled (6507 has no IRQ pin), and the
