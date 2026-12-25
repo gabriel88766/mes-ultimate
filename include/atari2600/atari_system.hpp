@@ -15,6 +15,7 @@ class AtariSystem : public Emulator {
 public:
     AtariSystem();
     bool loadRom(const char *path);
+    void reset();
     bool loadData(const uint8_t *data, size_t size);
     bool loadDataWithMapper(const uint8_t *data, size_t size, int mapper);
     const char *getError() const;
@@ -33,6 +34,15 @@ public:
     void releaseInput();
     bool isPal() const;
     void setPal(bool pal);
+
+    Cpu6507 &getCpu();
+    Tia &getTia();
+    Riot6532 &getRiot();
+    uint8_t peek(uint16_t address);
+    void stepCpu();
+    void stepTia();
+    void stepScanline();
+    void stepFrame();
 
 private:
     CartridgeAtari cartridge;

@@ -15,6 +15,7 @@ class NesSystem : public Emulator {
 public:
     NesSystem();
     bool loadRom(const char *path);
+    void reset();
     const char *getError() const;
     int getWidth() const;
     int getHeight() const;

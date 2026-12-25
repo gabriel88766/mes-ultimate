@@ -37,7 +37,14 @@
    </widget>
    <addaction name="menuSelectConsole"/>
    <addaction name="actionSettings"/>
-   <addaction name="actionTools"/>
+   <widget class="QMenu" name="menuTools">
+    <property name="title">
+     <string>Tools</string>
+    </property>
+    <addaction name="actionDebugger"/>
+   </widget>
+   <addaction name="menuTools"/>
+   <addaction name="actionReset"/>
   </widget>
   <action name="actionLoadRom">
    <property name="text">
@@ -68,9 +75,14 @@
     <string>Settings</string>
    </property>
   </action>
-  <action name="actionTools">
+  <action name="actionDebugger">
    <property name="text">
-    <string>Tools</string>
+    <string>Debugger</string>
+   </property>
+  </action>
+  <action name="actionReset">
+   <property name="text">
+    <string>Reset</string>
    </property>
   </action>
  </widget>

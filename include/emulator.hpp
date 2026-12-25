@@ -17,6 +17,7 @@ class Emulator {
 public:
     virtual ~Emulator() {}
     virtual bool loadRom(const char *path) = 0;
+    virtual void reset() = 0;
     virtual const char *getError() const = 0;
     virtual int getWidth() const = 0;
     virtual int getHeight() const = 0;

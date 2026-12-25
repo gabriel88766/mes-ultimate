@@ -2,6 +2,8 @@
 
 #include "atari_palette.hpp"
 
+#include <cstring>
+
 AtariSystem::AtariSystem() {
     portAInput = 0xFF;
     portBInput = 0x0B;
@@ -35,6 +37,7 @@ void AtariSystem::applyRegion() {
 void AtariSystem::resetSystem() {
     riot.reset();
     tia.reset();
+    memset(tia.lastWritten, 0, sizeof(tia.lastWritten));
     cartridge.reset();
     portAInput = 0xFF;
     portBInput = 0x0B;
@@ -51,6 +54,10 @@ bool AtariSystem::loadRom(const char *path) {
     }
     resetSystem();
     return true;
+}
+
+void AtariSystem::reset() {
+    resetSystem();
 }
 
 bool AtariSystem::loadData(const uint8_t *data, size_t size) {
@@ -209,4 +216,58 @@ void AtariSystem::setPal(bool value) {
     }
     pal = value;
     applyRegion();
+}
+
+Cpu6507 &AtariSystem::getCpu() {
+    return cpu;
+}
+
+Tia &AtariSystem::getTia() {
+    return tia;
+}
+
+Riot6532 &AtariSystem::getRiot() {
+    return riot;
+}
+
+uint8_t AtariSystem::peek(uint16_t address) {
+    uint16_t addr = (uint16_t)(address & 0x1FFF);
+    if ((addr & 0x1000) != 0) {
+        return cartridge.read((uint16_t)(addr & 0x0FFF));
+    }
+    if ((addr & 0x0080) == 0) {
+        return 0;
+    }
+    if ((addr & 0x0200) == 0) {
+        return riot.readRam((uint8_t)(addr & 0x7F));
+    }
+    return 0;
+}
+
+void AtariSystem::stepCpu() {
+    for (int i = 0; i < 6; i++) {
+        clock.clock();
+    }
+}
+
+void AtariSystem::stepTia() {
+    clock.clock();
+    clock.clock();
+}
+
+void AtariSystem::stepScanline() {
+    do {
+        clock.clock();
+        clock.clock();
+    } while (tia.getDot() != 0);
+}
+
+void AtariSystem::stepFrame() {
+    if (tia.isFrameReady()) {
+        tia.clearFrameReady();
+    }
+    while (!tia.isFrameReady()) {
+        clock.clock();
+        clock.clock();
+    }
 }

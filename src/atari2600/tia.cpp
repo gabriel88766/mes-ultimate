@@ -453,6 +453,7 @@ uint8_t Tia::readReg(uint8_t address) {
 }
 
 void Tia::writeReg(uint8_t address, uint8_t value) {
+    lastWritten[address] = value;
     switch (address) {
     case 0x00: {
         bool newVsync = (value & 0x02) != 0;
@@ -562,10 +563,12 @@ void Tia::writeReg(uint8_t address, uint8_t value) {
         break;
     case 0x1B:
         grp0New = value;
+        if(!vdelp0) grp0Old = grp0New;
         grp1Old = grp1New;
         break;
     case 0x1C:
         grp1New = value;
+        if(!vdelp1) grp1Old = grp1New;
         grp0Old = grp0New;
         enablOld = enablNew;
         break;
@@ -577,6 +580,7 @@ void Tia::writeReg(uint8_t address, uint8_t value) {
         break;
     case 0x1F:
         enablNew = (value & 0x02) != 0;
+        if(!vdelbl) enablOld = enablNew;
         break;
     case 0x20:
         hmp0 = (uint8_t)(value & 0xF0);
@@ -656,7 +660,7 @@ void Tia::writeReg(uint8_t address, uint8_t value) {
     }
 }
 
-bool Tia::getPlayerActive(int index, int x, uint8_t *bit) const {
+bool Tia::getPlayerActive(int index, int x) const {
     uint8_t nusiz = (index == 0) ? nusiz0 : nusiz1;
     uint8_t grp = (index == 0) ? (vdelp0 ? grp0Old : grp0New)
                                : (vdelp1 ? grp1Old : grp1New);
@@ -682,7 +686,6 @@ bool Tia::getPlayerActive(int index, int x, uint8_t *bit) const {
         int pixel = d >> scale;
         int sourceBit = reflect ? pixel : (7 - pixel);
         if (((grp >> sourceBit) & 0x01) != 0) {
-            *bit = 1;
             return true;
         }
     }
@@ -787,10 +790,8 @@ void Tia::updateCollisions(bool pf, bool p0, bool p1, bool m0, bool m1, bool bl)
 
 uint8_t Tia::computePixel(int x) {
     bool pf = getPlayfieldActive(x);
-    uint8_t bit0 = 0;
-    uint8_t bit1 = 0;
-    bool p0 = getPlayerActive(0, x, &bit0);
-    bool p1 = getPlayerActive(1, x, &bit1);
+    bool p0 = getPlayerActive(0, x);
+    bool p1 = getPlayerActive(1, x);
     bool m0 = getMissileActive(0, x);
     bool m1 = getMissileActive(1, x);
     bool bl = getBallActive(x);
@@ -798,9 +799,15 @@ uint8_t Tia::computePixel(int x) {
 
     uint8_t color;
     if ((ctrlpf & 0x04) != 0) {
-        if (pf || bl) {
+        if (pf) {
+            if ((ctrlpf & 0x02) != 0) {
+                color = (x < 80) ? colup0 : colup1;
+            } else {
+                color = colupf;
+            }
+        } else if (bl){
             color = colupf;
-        } else if (p0 || m0) {
+        }else if (p0 || m0) {
             color = colup0;
         } else if (p1 || m1) {
             color = colup1;
@@ -812,14 +819,14 @@ uint8_t Tia::computePixel(int x) {
             color = colup0;
         } else if (p1 || m1) {
             color = colup1;
-        } else if (bl) {
-            color = colupf;
         } else if (pf) {
             if ((ctrlpf & 0x02) != 0) {
                 color = (x < 80) ? colup0 : colup1;
             } else {
                 color = colupf;
             }
+        } else if (bl) {
+            color = colupf;
         } else {
             color = colubk;
         }

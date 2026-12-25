@@ -17,6 +17,7 @@
 #include "emulator.hpp"
 #include "nes_system.hpp"
 #include "settings_window.hpp"
+#include "tools_window.hpp"
 #include "ui_mainwindow.h"
 #include "video_widget.hpp"
 
@@ -41,6 +42,7 @@ protected:
 private:
     Ui::MainWindow ui;
     SettingsWindow *settingsWindow;
+    ToolsWindow *toolsWindow;
     Emulator *emulator;
     QImage image;
     QElapsedTimer elapsed;
@@ -63,12 +65,16 @@ private:
     void setKey(int key, bool pressed);
     void releaseAllKeys();
     void openSettings();
+    void openTools();
+    void resetEmulator();
+    void updateToolsWindow();
     void loadRomDialog();
     void resizeImage();
 };
 
 MainWindow::MainWindow() {
     settingsWindow = 0;
+    toolsWindow = 0;
     emulator = 0;
     audioSink = 0;
     audioDevice = 0;
@@ -85,6 +91,12 @@ MainWindow::MainWindow() {
     });
     connect(ui.actionSettings, &QAction::triggered, this, [this]() {
         openSettings();
+    });
+    connect(ui.actionDebugger, &QAction::triggered, this, [this]() {
+        openTools();
+    });
+    connect(ui.actionReset, &QAction::triggered, this, [this]() {
+        resetEmulator();
     });
     connect(ui.actionConsoleNes, &QAction::triggered, this, [this]() {
         selectConsole(CONSOLE_NES);
@@ -117,6 +129,7 @@ bool MainWindow::loadRom(const QString &path) {
     }
     releaseAllKeys();
     resizeImage();
+    updateToolsWindow();
     previousNs = elapsed.nsecsElapsed();
     fpsTimer.restart();
     fpsFrameCount = 0;
@@ -136,6 +149,42 @@ void MainWindow::loadRomDialog() {
     }
 }
 
+void MainWindow::updateToolsWindow() {
+    if (toolsWindow == 0) {
+        return;
+    }
+    AtariSystem *atari = 0;
+    if (emulator != 0 && activeConsole == CONSOLE_ATARI_2600) {
+        atari = static_cast<AtariSystem *>(emulator);
+    }
+    toolsWindow->setAtariSystem(atari);
+}
+
+void MainWindow::openTools() {
+    if (toolsWindow == 0) {
+        toolsWindow = new ToolsWindow(this);
+    }
+    updateToolsWindow();
+    toolsWindow->show();
+    toolsWindow->raise();
+    toolsWindow->activateWindow();
+}
+
+void MainWindow::resetEmulator() {
+    if (emulator == 0) {
+        return;
+    }
+    releaseAllKeys();
+    emulator->reset();
+    audioBacklog.clear();
+    resizeImage();
+    updateToolsWindow();
+    previousNs = elapsed.nsecsElapsed();
+    fpsTimer.restart();
+    fpsFrameCount = 0;
+    update();
+}
+
 void MainWindow::openSettings() {
     if (settingsWindow == 0) {
         settingsWindow = new SettingsWindow(this);
@@ -147,6 +196,7 @@ void MainWindow::openSettings() {
                     window->image.height() != window->emulator->getHeight()) {
                     window->resizeImage();
                 }
+                window->updateToolsWindow();
             }
         }, this);
         settingsWindow->setPal(emulator != 0 && emulator->isPal());
@@ -314,6 +364,9 @@ void MainWindow::selectConsole(ConsoleId id) {
     }
     bool pal = emulator != 0 && emulator->isPal();
     releaseAllKeys();
+    if (toolsWindow != 0) {
+        toolsWindow->setAtariSystem(0);
+    }
     if (emulator != 0) {
         delete emulator;
     }
@@ -321,6 +374,7 @@ void MainWindow::selectConsole(ConsoleId id) {
     emulator->setSampleRate(audioSampleRate);
     emulator->setPal(pal);
     activeConsole = id;
+    updateToolsWindow();
     audioBacklog.clear();
     ui.actionConsoleNes->setChecked(id == CONSOLE_NES);
     ui.actionConsoleAtari2600->setChecked(id == CONSOLE_ATARI_2600);
@@ -432,6 +486,10 @@ void MainWindow::timerEvent(QTimerEvent *event) {
         return;
     }
     qint64 currentNs = elapsed.nsecsElapsed();
+    if (toolsWindow != 0 && toolsWindow->isVisible()) {
+        previousNs = currentNs;
+        return;
+    }
     qint64 nanoseconds = currentNs - previousNs;
     previousNs = currentNs;
     if (nanoseconds <= 0) {

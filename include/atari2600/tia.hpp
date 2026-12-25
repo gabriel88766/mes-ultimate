@@ -32,6 +32,7 @@ public:
     bool isWsycActive() const;
     uint8_t getColorIndex(int x, int y) const;
 
+    uint8_t lastWritten[64];
 protected:
     void leadingEdge();
     void fallingEdge();
@@ -153,7 +154,7 @@ private:
     void clockAudioSample();
     void pushSample(float value);
 
-    bool getPlayerActive(int index, int x, uint8_t *bit) const;
+    bool getPlayerActive(int index, int x) const;
     bool getMissileActive(int index, int x) const;
     bool getBallActive(int x) const;
     bool getPlayfieldActive(int x) const;

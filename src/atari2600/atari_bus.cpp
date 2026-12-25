@@ -27,11 +27,11 @@ uint8_t AtariBus::read(uint16_t address) {
     uint8_t value = 0;
     if ((addr & 0x1000) != 0) {
         if (cartridge != 0) {
-            value = cartridge->read(addr);
+            value = cartridge->read(addr & 0xFFF);
         }
     } else if ((addr & 0x0080) == 0) {
         if (tia != 0) {
-            value = tia->readRegister(addr);
+            value = tia->readRegister(addr & 0x3F);
         }
     } else if ((addr & 0x0200) == 0) {
         if (riot != 0) {
@@ -39,7 +39,7 @@ uint8_t AtariBus::read(uint16_t address) {
         }
     } else {
         if (riot != 0) {
-            value = riot->read(addr);
+            value = riot->read(addr & 0x1F);
         }
     }
     if (cartridge != 0) {
@@ -52,11 +52,11 @@ void AtariBus::write(uint16_t address, uint8_t value) {
     uint16_t addr = (uint16_t)(address & 0x1FFF);
     if ((addr & 0x1000) != 0) {
         if (cartridge != 0) {
-            cartridge->write(addr, value);
+            cartridge->write(addr & 0x0FFF, value);
         }
     } else if ((addr & 0x0080) == 0) {
         if (tia != 0) {
-            tia->writeRegister(addr, value);
+            tia->writeRegister(addr & 0x3F, value);
         }
     } else if ((addr & 0x0200) == 0) {
         if (riot != 0) {
@@ -64,7 +64,7 @@ void AtariBus::write(uint16_t address, uint8_t value) {
         }
     } else {
         if (riot != 0) {
-            riot->write(addr, value);
+            riot->write(addr & 0x1F, value);
         }
     }
     if (cartridge != 0) {

@@ -1,0 +1,226 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ToolsWindow</class>
+ <widget class="QDialog" name="ToolsWindow">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1080</width>
+    <height>760</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Tools</string>
+  </property>
+  <layout class="QHBoxLayout" name="horizontalLayout">
+   <item>
+    <widget class="QWidget" name="sidebar" native="true">
+     <layout class="QVBoxLayout" name="sidebarLayout">
+      <item>
+       <widget class="QPushButton" name="debuggerButton">
+        <property name="text">
+         <string>Debugger</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <spacer name="sidebarSpacer">
+        <property name="orientation">
+         <enum>Qt::Vertical</enum>
+        </property>
+        <property name="sizeHint" stdset="0">
+         <size>
+          <width>20</width>
+          <height>40</height>
+         </size>
+        </property>
+       </spacer>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QStackedWidget" name="pagesStack">
+     <widget class="QWidget" name="debuggerPage">
+      <layout class="QVBoxLayout" name="debuggerLayout">
+       <item>
+        <widget class="QLabel" name="debuggerTitle">
+         <property name="text">
+          <string>Debugger</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="nesTodoLabel">
+         <property name="text">
+          <string>NES debugger is TODO</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QWidget" name="atariDebugger" native="true">
+         <layout class="QVBoxLayout" name="atariDebuggerLayout">
+          <item>
+           <layout class="QHBoxLayout" name="stepLayout">
+            <item>
+             <widget class="QPushButton" name="stepCpuButton">
+              <property name="text">
+               <string>Step CPU</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="stepTiaButton">
+              <property name="text">
+               <string>Step TIA</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="stepScanlineButton">
+              <property name="text">
+               <string>Step Scanline</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="stepFrameButton">
+              <property name="text">
+               <string>Step Frame</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="stepSpacer">
+              <property name="orientation">
+               <enum>Qt::Horizontal</enum>
+              </property>
+              <property name="sizeHint" stdset="0">
+               <size>
+                <width>40</width>
+                <height>20</height>
+               </size>
+              </property>
+             </spacer>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="debuggerContentLayout">
+            <item>
+             <layout class="QVBoxLayout" name="debuggerDataLayout">
+              <item>
+               <widget class="QLabel" name="registersLabel">
+                <property name="text">
+                 <string>CPU</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QLabel" name="ramTitle">
+                <property name="text">
+                 <string>RAM (0x80 bytes, $0080-$00FF)</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPlainTextEdit" name="ramText">
+                <property name="maximumSize">
+                 <size>
+                  <width>16777215</width>
+                  <height>140</height>
+                 </size>
+                </property>
+                <property name="readOnly">
+                 <bool>true</bool>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QLabel" name="pcTitle">
+                <property name="text">
+                 <string>PC neighborhood (addr = PC &amp; 0xFFF)</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPlainTextEdit" name="pcText">
+                <property name="maximumSize">
+                 <size>
+                  <width>16777215</width>
+                  <height>100</height>
+                 </size>
+                </property>
+                <property name="readOnly">
+                 <bool>true</bool>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QLabel" name="tiaTitle">
+                <property name="text">
+                 <string>TIA last written values ($00-$3F)</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPlainTextEdit" name="tiaText">
+                <property name="readOnly">
+                 <bool>true</bool>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QVBoxLayout" name="screenLayout">
+              <item>
+               <widget class="QLabel" name="screenTitle">
+                <property name="text">
+                 <string>Screen (2x)</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QLabel" name="screenLabel">
+                <property name="alignment">
+                 <set>Qt::AlignCenter</set>
+                </property>
+                <property name="minimumSize">
+                 <size>
+                  <width>320</width>
+                  <height>384</height>
+                 </size>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <spacer name="screenSpacer">
+                <property name="orientation">
+                 <enum>Qt::Vertical</enum>
+                </property>
+                <property name="sizeHint" stdset="0">
+                 <size>
+                  <width>20</width>
+                  <height>40</height>
+                 </size>
+                </property>
+               </spacer>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

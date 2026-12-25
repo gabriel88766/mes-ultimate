@@ -44,8 +44,10 @@ add_executable(mes_ultimate
     src/main.cpp
     src/video_widget.cpp
     src/settings_window.cpp
+    src/tools_window.cpp
     ui/mainwindow.ui
     ui/settingswindow.ui
+    ui/toolswindow.ui
 )
 target_link_libraries(mes_ultimate PRIVATE mes_core Qt6::Widgets Qt6::Multimedia)
 

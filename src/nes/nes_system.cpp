@@ -67,6 +67,11 @@ bool NesSystem::loadRom(const char *path) {
     if (!cartridge.loadFile(path)) {
         return false;
     }
+    reset();
+    return true;
+}
+
+void NesSystem::reset() {
     bus.reset();
     apu.reset();
     cpu.reset();
@@ -74,7 +79,6 @@ bool NesSystem::loadRom(const char *path) {
     ppu.setMirroring(cartridge.getMirroring());
     buttons = 0;
     bus.setControllerButtons(0, 0);
-    return true;
 }
 
 const char *NesSystem::getError() const {
