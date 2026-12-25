@@ -6,7 +6,7 @@ Most of the code will be AI-assisted, but I'll review all the changes and try to
 This README.md will be completely written by human, and it will describe the features only. INSTALL.md will describe how to install.
 
 AI models used so far:
-Deepseek V4.1 Flash 1214 low\[1m\].
+Deepseek V4.1 Flash 1214\[1m\].
 
 ## Structure
 
